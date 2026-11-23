@@ -299,6 +299,22 @@ if ('IntersectionObserver' in window) {
       }
       ord = k; M = k.length;
     }
+    // STEP: a skip pattern over that walk, 1/1 = untouched.  Every fwd-th step
+    // jumps ahead by `fwd` and then steps back by `back`, which generalises
+    // ping-pong; it runs on the ordered walk and before INST expands it, so the
+    // pattern also shapes a UPDOWN or pivot walk (Keyboard.cpp's fwdT/bkT)
+    const step = clamp(row.step || 0, 0, 5);
+    if (step && M > 1) {
+      const fwd = [1, 2, 3, 2, 3, 4][step], back = [0, 1, 1, 2, 2, 2][step];
+      const k = [];
+      let i = 0, j = 0;
+      while (i >= 0 && i < M && k.length < ARP_MAX) {
+        k.push(ord[i]);
+        j++;
+        i = j % fwd === 0 ? i - back : i + 1;
+      }
+      ord = k; M = k.length;
+    }
     // INST expansion (arpExpand): OFF passes through, HI/LOW put the extreme
     // note in front of every other one, 3F1B/4F2B walk forward and step back
     const inst = clamp(row.inst, 0, 4);
@@ -402,9 +418,10 @@ if ('IntersectionObserver' in window) {
       // GEN window: LOW C1 and 2 octaves, the boot values (Gen.cpp)
       low: 1, range: 2,
       // ARP page: span 1 octave, MODE UP, INSERT OFF, SKIP off (SeqClock.cpp),
-      // PIVOT ROOT and WEIGHT 0% (F1 ORDER & SHAPE's third and fourth knobs),
-      // MORPH and MUTATE 0% (F2 MOTION's last and first)
-      span: 1, mode: 0, inst: 0, skip: 0, pivot: 0, weight: 0, morph: 0, mutate: 0,
+      // STEP 1/1, PIVOT ROOT and WEIGHT 0% (F1 ORDER & SHAPE's second, third
+      // and fourth knobs), MORPH and MUTATE 0% (F2 MOTION's last and first)
+      span: 1, mode: 0, inst: 0, skip: 0, step: 0, pivot: 0, weight: 0,
+      morph: 0, mutate: 0,
       swing: 0, amt: 50,
       genre: 0, mood: 50, tens: 50, motion: 50, cad: 0, cpx: 50, phrase: 0, surp: 50
     };
@@ -461,6 +478,8 @@ if ('IntersectionObserver' in window) {
   const ARP_MODES = ['UP', 'DOWN', 'UPDOWN', 'RANDOM', 'RANDOM2', 'OUTIN', 'INOUT', 'CONV', 'DIV'];
   const ARP_INSTS = ['OFF', 'HI', 'LOW', '3F1B', '4F2B'];
   const ARP_PIVOTS = ['ROOT', '5TH', 'TOP', 'LOW', 'CTR'];   // seqArpPValue
+  // F1 ORDER & SHAPE's ENC2 skip patterns (arpSlotT[0], Keyboard.cpp's fwdT/bkT)
+  const ARP_STEPS = ['1/1', '2/1', '3/1', '2/2', '3/2', '4/2'];
   const ARP_MAX = 64;                                  // ARP_SEQ_MAX
   const arpIdx = TRACKS.map(() => 0);                  // the walk's position
   const MONO_TYPE_NAMES = ['ROOT', 'BASS', 'ARP', 'STRUM', 'LEAD'];
@@ -858,8 +877,9 @@ if ('IntersectionObserver' in window) {
     // ENC4), MUTATE (F2 ENC1) and MORPH (F2 ENC4) - fitted to the free slots
     // so the plain row's knobs stay put.  MORPH takes ENC1, the slot the
     // unmodelled ORDER knob would own, and MUTATE ENC8 beside INSERT, its F2
-    // neighbour.  The knobs the card does not carry stay at the plain-page
-    // values (ORDER = MODE, STEP 1/1, CYCLE 1bar, ENGINE off)
+    // neighbour.  STEP has a slot of its own on the ARP ORDER page below, and
+    // the knobs the card does not carry stay at the plain-page values
+    // (ORDER = MODE, CYCLE 1bar, ENGINE off)
     arp: [
       { label: 'MORPH', min: 0, max: 100, get: t => t.row.morph, set: (t, v) => { t.row.morph = v; }, fmt: pctOf },
       { label: 'SPAN', min: 1, max: 4, get: t => t.row.span, set: (t, v) => { t.row.span = v; }, fmt: v => v + ' oct' },
@@ -869,6 +889,19 @@ if ('IntersectionObserver' in window) {
       { label: 'WEIGHT', min: 0, max: 100, get: t => t.row.weight, set: (t, v) => { t.row.weight = v; }, fmt: pctOf },
       { label: 'INSERT', min: 0, max: ARP_INSTS.length - 1, get: t => t.row.inst, set: (t, v) => { t.row.inst = v; }, fmt: v => ARP_INSTS[v] },
       { label: 'MUTATE', min: 0, max: 100, get: t => t.row.mutate, set: (t, v) => { t.row.mutate = v; }, fmt: pctOf }
+    ],
+    // M2 ARP ORDER page: the device's own ARP ORDER sub-page in its slot order
+    // (arpSlotT[0]) - ORDER, STEP, PIVOT, WEIGHT.  ORDER is not modelled (the
+    // MODE knob is what carries the walk shape here), PIVOT and WEIGHT read the
+    // same state the ARP page shows, and ENC5..8 fall through to the base knobs
+    // on the device, so the card leaves them as its usual idle cells
+    arpf1: [
+      { label: 'ORDER', dash: true },
+      { label: 'STEP', min: 0, max: ARP_STEPS.length - 1, get: t => t.row.step, set: (t, v) => { t.row.step = v; }, fmt: v => ARP_STEPS[v] },
+      { label: 'PIVOT', min: 0, max: ARP_PIVOTS.length - 1, get: t => t.row.pivot, set: (t, v) => { t.row.pivot = v; }, fmt: v => ARP_PIVOTS[v] },
+      { label: 'WEIGHT', min: 0, max: 100, get: t => t.row.weight, set: (t, v) => { t.row.weight = v; }, fmt: pctOf },
+      { label: '—', idle: true }, { label: '—', idle: true },
+      { label: '—', idle: true }, { label: '—', idle: true }
     ],
     // BASS page, F1 = the FULL options row: ENC1 TONES, ENC2 RANGE, ENC3 LOW,
     // ENC4 ALGO (Events.cpp).  RANGE and LOW are the ones the card carries
@@ -905,7 +938,7 @@ if ('IntersectionObserver' in window) {
     ]
   };
   const PAGE_HEAD = { drum: 'DRUM PATTERN', gen: 'GENERATOR',
-    genopts: 'BASS OPTIONS', lead: 'LEAD', arp: 'ARP' };
+    genopts: 'BASS OPTIONS', lead: 'LEAD', arp: 'ARP', arpf1: 'ARP ORDER' };
   // a track owns an ordered page list: M2 opens the first, M2 again walks on.
   // A BASS track carries the BASS page and its options page, a LEAD track the
   // LEAD page beside the shared generator row, the others their single page
@@ -915,7 +948,7 @@ if ('IntersectionObserver' in window) {
       const mt = monoType[TRACKS.indexOf(t)];
       return mt === MONO_LEAD ? ['gen', 'lead']
         : mt === MONO_BASS ? ['gen', 'genopts']
-        : mt === MONO_ARP ? ['gen', 'arp'] : ['gen'];
+        : mt === MONO_ARP ? ['gen', 'arp', 'arpf1'] : ['gen'];
     }
     return t.name === 'SKANK' ? ['skank'] : t.name === 'CHORDS' ? ['comp'] : [];
   };
