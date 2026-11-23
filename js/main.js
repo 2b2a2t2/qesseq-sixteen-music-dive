@@ -167,9 +167,44 @@ if ('IntersectionObserver' in window) {
     return [lo, Math.min(127, lo + 12 * t.row.range - 1)];
   };
   // Arpie's walk (Keyboard.cpp arpNoteAt), with the F sub-page knobs at the
+  // chord-root probe (Keyboard.cpp rootOf): try each chord note as the
+  // candidate root, lowest first, and accept the first one whose intervals
+  // above it all fit a chord template; fall back to the lowest note
+  const CHORD_TPL = [[0, 4, 7], [0, 3, 7], [0, 3, 6], [0, 4, 6], [0, 5, 7],
+    [0, 2, 7], [0, 7], [0, 4, 7, 11], [0, 3, 7, 10], [0, 4, 7, 10],
+    [0, 4, 7, 9], [0, 3, 7, 9]];
+  function rootOf(sorted, n) {
+    const cand = sorted.slice(0, n);
+    for (const c of cand) {
+      const iv = [];
+      for (let i = 0; i < n; i++) {
+        const v = (((sorted[i] - c) % 12) + 12) % 12;
+        if (!iv.includes(v)) iv.push(v);
+      }
+      if (CHORD_TPL.some(t => iv.every(v => t.includes(v)))) return c;
+    }
+    return cand[0];
+  }
+  // where on the walk the PIVOT knob lands: ROOT / 5TH resolve to the nearest
+  // note that is actually in it, TOP / LOW / CTR to the ends and the middle
+  function arpPivotIdx(src, L, n, sorted, pivot) {
+    if (L < 2) return 0;
+    if (pivot === 2) return L - 1;                 // TOP
+    if (pivot === 3) return 0;                     // LOW
+    if (pivot === 4) return Math.floor(L / 2);     // CTR
+    let want = rootOf(sorted, n);
+    if (pivot === 1) want += 7;                    // 5TH
+    let best = 0, bd = 0xFFFF;
+    for (let i = 0; i < L; i++) {
+      const d = Math.abs(src[i] - want);
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
   // values the plain page implies: the chord sorted low to high, one copy per
-  // SPAN octave folding past MIDI 127 back down, the MODE shape over it, then
-  // the INST expansion.  RANDOM shuffles each octave group from a hash of the
+  // SPAN octave folding past MIDI 127 back down, the MODE shape over it (the
+  // pivot orders, CONV / DIV and INOUT, hang off PIVOT), then the INST
+  // expansion.  RANDOM shuffles each octave group from a hash of the
   // chord, so a static chord repeats exactly; RANDOM2 rerolls once a bar
   function arpWalk(chord, row, idx) {
     if (!chord || !chord.length) return null;
@@ -186,15 +221,19 @@ if ('IntersectionObserver' in window) {
     }
     const L = src.length;
     const mode = clamp(row.mode, 0, 8);
+    // the PIVOT knob lands on one entry of this walk (arpPivotIdx, Keyboard.cpp)
+    const pivotIdx = arpPivotIdx(src, L, n, sorted, clamp(row.pivot, 0, 4));
     let ord = src.slice();
     let M = L;
-    // the chord's fingerprint: every stochastic choice hangs off it
+    // the chord's fingerprint: every stochastic choice hangs off it.  The
+    // pivot is part of it, so moving PIVOT re-rolls RANDOM the way it does
+    // on the device (Keyboard.cpp's `h = ... + order * 131 + piv`)
     let h = 0x811C9DC5 >>> 0;
     for (let i = 0; i < n; i++) {
       h = (h ^ sorted[i]) >>> 0;
       h = Math.imul(h, 16777619) >>> 0;
     }
-    h = (Math.imul(h, 2654435761) + span * 977 + mode * 131) >>> 0;
+    h = (Math.imul(h, 2654435761) + span * 977 + mode * 131 + pivotIdx) >>> 0;
     if (mode === 1) {                          // DOWN
       ord = src.slice().reverse();
     } else if (mode === 2 && L > 1) {          // UPDOWN: turning points once
@@ -225,7 +264,7 @@ if ('IntersectionObserver' in window) {
       }
       ord = k; M = k.length;
     } else if (mode === 6) {                   // INOUT: from the pivot outward
-      const piv = 0;                           // PIVOT is at its ROOT default
+      const piv = pivotIdx;
       const k = [src[piv]];
       for (let d = 1; k.length < L && d < L; d++) {
         if (piv >= d) k.push(src[piv - d]);
@@ -233,7 +272,7 @@ if ('IntersectionObserver' in window) {
       }
       ord = k; M = k.length;
     } else if (mode === 7 || mode === 8) {     // CONV / DIV by distance
-      const piv = 0;
+      const piv = pivotIdx;
       const used = new Array(L).fill(false);
       const k = [];
       while (k.length < L) {
@@ -318,8 +357,9 @@ if ('IntersectionObserver' in window) {
       len: 16, follow: 0, speed: 2, inch: t.ch, track: t.ch,
       // GEN window: LOW C1 and 2 octaves, the boot values (Gen.cpp)
       low: 1, range: 2,
-      // ARP page: span 1 octave, MODE UP, INSERT OFF, SKIP off (SeqClock.cpp)
-      span: 1, mode: 0, inst: 0, skip: 0,
+      // ARP page: span 1 octave, MODE UP, INSERT OFF, SKIP off (SeqClock.cpp),
+      // PIVOT ROOT (F1 ORDER & SHAPE's third knob, default 0)
+      span: 1, mode: 0, inst: 0, skip: 0, pivot: 0,
       swing: 0, amt: 50,
       genre: 0, mood: 50, tens: 50, motion: 50, cad: 0, cpx: 50, phrase: 0, surp: 50
     };
@@ -375,6 +415,7 @@ if ('IntersectionObserver' in window) {
   // the ARP page's own vocabulary (SeqClock.h seqArpModeName / seqArpInstName)
   const ARP_MODES = ['UP', 'DOWN', 'UPDOWN', 'RANDOM', 'RANDOM2', 'OUTIN', 'INOUT', 'CONV', 'DIV'];
   const ARP_INSTS = ['OFF', 'HI', 'LOW', '3F1B', '4F2B'];
+  const ARP_PIVOTS = ['ROOT', '5TH', 'TOP', 'LOW', 'CTR'];   // seqArpPValue
   const ARP_MAX = 64;                                  // ARP_SEQ_MAX
   const arpIdx = TRACKS.map(() => 0);                  // the walk's position
   const MONO_TYPE_NAMES = ['ROOT', 'BASS', 'ARP', 'STRUM', 'LEAD'];
@@ -767,15 +808,18 @@ if ('IntersectionObserver' in window) {
       { label: 'NOT%', min: 0, max: 100, get: t => t.page.notr, set: (t, v) => { t.page.notr = v; }, fmt: pctOf }
     ],
     // M2 ARP page: ENC2 SPAN, ENC3 SKIP, ENC4 MODE, ENC7 INSERT (Events.cpp,
-    // Display.cpp).  The F sub-page knobs the card does not carry stay at the
-    // values the plain page implies (ORDER = MODE, STEP 1/1, PIVOT = ROOT,
-    // MORPH / WEIGHT / MUTATE 0, ENGINE off)
+    // Display.cpp), plus PIVOT from the F1 ORDER & SHAPE sub-page's ENC3, on
+    // the free slot beside MODE because it shapes four of the nine orders.
+    // The F sub-page knobs the card does not carry stay at the values the
+    // plain page implies (ORDER = MODE, STEP 1/1, MORPH / WEIGHT / MUTATE 0,
+    // ENGINE off)
     arp: [
       { label: '—', idle: true },
       { label: 'SPAN', min: 1, max: 4, get: t => t.row.span, set: (t, v) => { t.row.span = v; }, fmt: v => v + ' oct' },
       { label: 'SKIP', min: 0, max: 1, get: t => t.row.skip, set: (t, v) => { t.row.skip = v; }, fmt: v => (v ? 'ON' : 'OFF') },
       { label: 'MODE', min: 0, max: ARP_MODES.length - 1, get: t => t.row.mode, set: (t, v) => { t.row.mode = v; }, fmt: v => ARP_MODES[v] },
-      { label: '—', idle: true }, { label: '—', idle: true },
+      { label: 'PIVOT', min: 0, max: ARP_PIVOTS.length - 1, get: t => t.row.pivot, set: (t, v) => { t.row.pivot = v; }, fmt: v => ARP_PIVOTS[v] },
+      { label: '—', idle: true },
       { label: 'INSERT', min: 0, max: ARP_INSTS.length - 1, get: t => t.row.inst, set: (t, v) => { t.row.inst = v; }, fmt: v => ARP_INSTS[v] },
       { label: '—', idle: true }
     ],
