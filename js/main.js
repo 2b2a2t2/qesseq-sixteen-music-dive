@@ -185,6 +185,15 @@ if ('IntersectionObserver' in window) {
     }
     return cand[0];
   }
+  // deterministic per-position roll, the firmware's own (Keyboard.cpp arpRoll):
+  // a pure function of (fingerprint, position), so a step stays reproducible
+  function arpRoll(seed, i) {
+    let x = (seed ^ Math.imul(0x9E3779B9, i + 1)) >>> 0;
+    x ^= x << 13; x >>>= 0;
+    x ^= x >>> 17;
+    x ^= x << 5; x >>>= 0;
+    return x & 0xFFFF;
+  }
   // where on the walk the PIVOT knob lands: ROOT / 5TH resolve to the nearest
   // note that is actually in it, TOP / LOW / CTR to the ends and the middle
   function arpPivotIdx(src, L, n, sorted, pivot) {
@@ -313,6 +322,20 @@ if ('IntersectionObserver' in window) {
       }
       out = k;
     }
+    // WEIGHT: pull the step onto the pivot tone, in the same register
+    // (Keyboard.cpp).  The roll hangs off the chord fingerprint and the
+    // absolute position, so it is a per-step chance and not a fixed mask, and
+    // it turns the pivot into something you hear on every order - on the walks
+    // that do not re-order around PIVOT it is the only way PIVOT speaks
+    const weight = clamp(row.weight || 0, 0, 100);
+    if (weight && out.length && (arpRoll((h ^ 0xA5A5A5A5) >>> 0, idx) % 100) < weight) {
+      const k = idx % out.length;
+      let pv = src[pivotIdx];
+      while (pv + 12 <= out[k]) pv += 12;      // the copy at or below the step
+      while (pv > out[k]) pv -= 12;
+      if (pv < 0) pv += 12;
+      if (pv <= 127) out[k] = pv;
+    }
     return out.length ? out : null;
   }
 
@@ -358,8 +381,8 @@ if ('IntersectionObserver' in window) {
       // GEN window: LOW C1 and 2 octaves, the boot values (Gen.cpp)
       low: 1, range: 2,
       // ARP page: span 1 octave, MODE UP, INSERT OFF, SKIP off (SeqClock.cpp),
-      // PIVOT ROOT (F1 ORDER & SHAPE's third knob, default 0)
-      span: 1, mode: 0, inst: 0, skip: 0, pivot: 0,
+      // PIVOT ROOT and WEIGHT 0% (F1 ORDER & SHAPE's third and fourth knobs)
+      span: 1, mode: 0, inst: 0, skip: 0, pivot: 0, weight: 0,
       swing: 0, amt: 50,
       genre: 0, mood: 50, tens: 50, motion: 50, cad: 0, cpx: 50, phrase: 0, surp: 50
     };
@@ -808,18 +831,18 @@ if ('IntersectionObserver' in window) {
       { label: 'NOT%', min: 0, max: 100, get: t => t.page.notr, set: (t, v) => { t.page.notr = v; }, fmt: pctOf }
     ],
     // M2 ARP page: ENC2 SPAN, ENC3 SKIP, ENC4 MODE, ENC7 INSERT (Events.cpp,
-    // Display.cpp), plus PIVOT from the F1 ORDER & SHAPE sub-page's ENC3, on
-    // the free slot beside MODE because it shapes four of the nine orders.
-    // The F sub-page knobs the card does not carry stay at the values the
-    // plain page implies (ORDER = MODE, STEP 1/1, MORPH / WEIGHT / MUTATE 0,
-    // ENGINE off)
+    // Display.cpp), plus PIVOT and WEIGHT from the F1 ORDER & SHAPE sub-page's
+    // ENC3 / ENC4, on the free slots beside MODE because PIVOT shapes four of
+    // the nine orders and WEIGHT pulls onto it on all nine.  The F sub-page
+    // knobs the card does not carry stay at the values the plain page implies
+    // (ORDER = MODE, STEP 1/1, MORPH / MUTATE 0, ENGINE off)
     arp: [
       { label: '—', idle: true },
       { label: 'SPAN', min: 1, max: 4, get: t => t.row.span, set: (t, v) => { t.row.span = v; }, fmt: v => v + ' oct' },
       { label: 'SKIP', min: 0, max: 1, get: t => t.row.skip, set: (t, v) => { t.row.skip = v; }, fmt: v => (v ? 'ON' : 'OFF') },
       { label: 'MODE', min: 0, max: ARP_MODES.length - 1, get: t => t.row.mode, set: (t, v) => { t.row.mode = v; }, fmt: v => ARP_MODES[v] },
       { label: 'PIVOT', min: 0, max: ARP_PIVOTS.length - 1, get: t => t.row.pivot, set: (t, v) => { t.row.pivot = v; }, fmt: v => ARP_PIVOTS[v] },
-      { label: '—', idle: true },
+      { label: 'WEIGHT', min: 0, max: 100, get: t => t.row.weight, set: (t, v) => { t.row.weight = v; }, fmt: pctOf },
       { label: 'INSERT', min: 0, max: ARP_INSTS.length - 1, get: t => t.row.inst, set: (t, v) => { t.row.inst = v; }, fmt: v => ARP_INSTS[v] },
       { label: '—', idle: true }
     ],
