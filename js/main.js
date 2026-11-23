@@ -213,8 +213,9 @@ if ('IntersectionObserver' in window) {
   // values the plain page implies: the chord sorted low to high, one copy per
   // SPAN octave folding past MIDI 127 back down, the MODE shape over it (the
   // pivot orders, CONV / DIV and INOUT, hang off PIVOT), then the INST
-  // expansion.  RANDOM shuffles each octave group from a hash of the
-  // chord, so a static chord repeats exactly; RANDOM2 rerolls once a bar.
+  // expansion.  RANDOM shuffles each octave group from a hash of the chord, so
+  // a static chord repeats exactly; RANDOM rerolls every CYCLE bars, and
+  // RANDOM2 every CYCLE passes (the firmware's one `cycle`).
   // Over that walk the F sub-page's per-step passes run in the firmware's
   // order - MORPH, then WEIGHT, then MUTATE - each on its own roll
   function arpWalk(chord, row, idx) {
@@ -232,6 +233,12 @@ if ('IntersectionObserver' in window) {
     }
     const L = src.length;
     const mode = clamp(row.mode, 0, 8);
+    const inst = clamp(row.inst, 0, 4);
+    const cfg = clamp(row.cycle || 0, 0, 4);
+    // CYCLE = bars between the reshuffles that hang off it (16 steps a bar).
+    // RANDOM2 measures its period in passes instead, so it rewrites this once
+    // the canonical walk is known (Keyboard.cpp)
+    let cycle = Math.floor(idx / (16 * (1 << cfg)));
     // the PIVOT knob lands on one entry of this walk (arpPivotIdx, Keyboard.cpp)
     const pivotIdx = arpPivotIdx(src, L, n, sorted, clamp(row.pivot, 0, 4));
     let ord = src.slice();
@@ -252,7 +259,10 @@ if ('IntersectionObserver' in window) {
       for (let i = L - 2; i > 0; i--) k.push(src[i]);
       ord = k; M = k.length;
     } else if (mode === 3 || mode === 4) {    // RANDOM / RANDOM2
-      const cycle = mode === 4 ? Math.floor(idx / 16) : 0;
+      if (mode === 4) {                       // the pass, not the bar, is the unit
+        const e0 = expandSeq(src, inst).length;
+        if (e0) cycle = Math.floor(Math.floor(idx / e0) / (1 << cfg));
+      }
       for (let o = 0; o < span; o++) {
         let x = (h ^ Math.imul(0x9E3779B9, o + 1) ^ Math.imul(0x85EBCA6B, cycle + 1)) >>> 0;
         if (!x) x = 0x9E3779B9;
@@ -315,31 +325,41 @@ if ('IntersectionObserver' in window) {
       }
       ord = k; M = k.length;
     }
-    // INST expansion (arpExpand): OFF passes through, HI/LOW put the extreme
-    // note in front of every other one, 3F1B/4F2B walk forward and step back
-    const inst = clamp(row.inst, 0, 4);
-    let out = ord.slice(0, M);
-    if (inst === 1 || inst === 2) {
-      let ext = out[0];
-      for (const v of out) ext = inst === 1 ? Math.max(ext, v) : Math.min(ext, v);
-      const k = [];
-      for (const v of out) {
-        if (v === ext || k.length + 2 > ARP_MAX) continue;
-        k.push(ext, v);
+    // arpExpand: OFF passes through, HI/LOW put the extreme note in front of
+    // every other one, 3F1B/4F2B walk forward and step back.  It runs twice -
+    // once over the canonical walk, whose length is the pass RANDOM2 measures
+    // its CYCLE in, and once over the walk STEP left, which is what plays
+    function expandSeq(list, instId) {
+      let out = list.slice();
+      if (instId === 1 || instId === 2) {
+        let ext = out[0];
+        for (const v of out) ext = instId === 1 ? Math.max(ext, v) : Math.min(ext, v);
+        const k = [];
+        for (const v of out) {
+          if (v === ext || k.length + 2 > ARP_MAX) continue;
+          k.push(ext, v);
+        }
+        out = k;
+      } else if (instId === 3 || instId === 4) {
+        const fwd = instId === 3 ? 3 : 4;
+        const back = instId === 3 ? 1 : 2;
+        const k = [];
+        let i = 0, j = 0;
+        while (i >= 0 && i < out.length && k.length < ARP_MAX) {
+          k.push(out[i]);
+          j++;
+          i = j % fwd === 0 ? i - back : i + 1;
+        }
+        out = k;
       }
-      out = k;
-    } else if (inst === 3 || inst === 4) {
-      const fwd = inst === 3 ? 3 : 4;
-      const back = inst === 3 ? 1 : 2;
-      const k = [];
-      let i = 0, j = 0;
-      while (i >= 0 && i < out.length && k.length < ARP_MAX) {
-        k.push(out[i]);
-        j++;
-        i = j % fwd === 0 ? i - back : i + 1;
-      }
-      out = k;
+      return out;
     }
+    // INSERT: 0 follows the INST knob, 1..5 are its list, 6 rolls a fresh
+    // insert pattern once per CYCLE (Arpie's list, plus the random one)
+    const ins = clamp(row.ins || 0, 0, 6);
+    const instEff = ins === 6 ? arpRoll((h ^ 0x51ED270B) >>> 0, cycle & 0xFFFF) % 5
+      : ins ? ins - 1 : inst;
+    const out = expandSeq(ord.slice(0, M), instEff);
     // MORPH: fall back to the plain ascending walk for that share of steps,
     // dropping both the MODE order and the INST expansion for the step and
     // taking the canonical walk's own note at that position (Keyboard.cpp)
@@ -419,9 +439,10 @@ if ('IntersectionObserver' in window) {
       low: 1, range: 2,
       // ARP page: span 1 octave, MODE UP, INSERT OFF, SKIP off (SeqClock.cpp),
       // STEP 1/1, PIVOT ROOT and WEIGHT 0% (F1 ORDER & SHAPE's second, third
-      // and fourth knobs), MORPH and MUTATE 0% (F2 MOTION's last and first)
+      // and fourth knobs), MORPH and MUTATE 0% (F2 MOTION's last and first),
+      // INSERT FOLLOW and CYCLE 1bar (F2's second and third)
       span: 1, mode: 0, inst: 0, skip: 0, step: 0, pivot: 0, weight: 0,
-      morph: 0, mutate: 0,
+      morph: 0, mutate: 0, ins: 0, cycle: 0,
       swing: 0, amt: 50,
       genre: 0, mood: 50, tens: 50, motion: 50, cad: 0, cpx: 50, phrase: 0, surp: 50
     };
@@ -480,6 +501,9 @@ if ('IntersectionObserver' in window) {
   const ARP_PIVOTS = ['ROOT', '5TH', 'TOP', 'LOW', 'CTR'];   // seqArpPValue
   // F1 ORDER & SHAPE's ENC2 skip patterns (arpSlotT[0], Keyboard.cpp's fwdT/bkT)
   const ARP_STEPS = ['1/1', '2/1', '3/1', '2/2', '3/2', '4/2'];
+  // F2 MOTION's INSERT list (seqArpPValue) and its CYCLE periods
+  const ARP_INSERS = ['FOLLOW', 'OFF', 'HI', 'LOW', '3F1B', '4F2B', 'RAND'];
+  const ARP_CYCLES = ['1bar', '2bar', '4bar', '8bar', '16bar'];
   const ARP_MAX = 64;                                  // ARP_SEQ_MAX
   const arpIdx = TRACKS.map(() => 0);                  // the walk's position
   const MONO_TYPE_NAMES = ['ROOT', 'BASS', 'ARP', 'STRUM', 'LEAD'];
@@ -903,6 +927,18 @@ if ('IntersectionObserver' in window) {
       { label: '—', idle: true }, { label: '—', idle: true },
       { label: '—', idle: true }, { label: '—', idle: true }
     ],
+    // M2 ARP MOTION page: the device's ARP MOTION sub-page in its slot order
+    // (arpSlotT[1]) - MUTATE, INSERT, CYCLE, MORPH.  Its INSERT is the separate
+    // F2 parameter (FOLLOW hands the choice back to the INST knob, RAND rolls a
+    // fresh one every CYCLE), and MUTATE / MORPH read the ARP page's state
+    arpf2: [
+      { label: 'MUTATE', min: 0, max: 100, get: t => t.row.mutate, set: (t, v) => { t.row.mutate = v; }, fmt: pctOf },
+      { label: 'INSERT', min: 0, max: ARP_INSERS.length - 1, get: t => t.row.ins, set: (t, v) => { t.row.ins = v; }, fmt: v => ARP_INSERS[v] },
+      { label: 'CYCLE', min: 0, max: ARP_CYCLES.length - 1, get: t => t.row.cycle, set: (t, v) => { t.row.cycle = v; }, fmt: v => ARP_CYCLES[v] },
+      { label: 'MORPH', min: 0, max: 100, get: t => t.row.morph, set: (t, v) => { t.row.morph = v; }, fmt: pctOf },
+      { label: '—', idle: true }, { label: '—', idle: true },
+      { label: '—', idle: true }, { label: '—', idle: true }
+    ],
     // BASS page, F1 = the FULL options row: ENC1 TONES, ENC2 RANGE, ENC3 LOW,
     // ENC4 ALGO (Events.cpp).  RANGE and LOW are the ones the card carries
     genopts: [
@@ -938,7 +974,8 @@ if ('IntersectionObserver' in window) {
     ]
   };
   const PAGE_HEAD = { drum: 'DRUM PATTERN', gen: 'GENERATOR',
-    genopts: 'BASS OPTIONS', lead: 'LEAD', arp: 'ARP', arpf1: 'ARP ORDER' };
+    genopts: 'BASS OPTIONS', lead: 'LEAD', arp: 'ARP', arpf1: 'ARP ORDER',
+    arpf2: 'ARP MOTION' };
   // a track owns an ordered page list: M2 opens the first, M2 again walks on.
   // A BASS track carries the BASS page and its options page, a LEAD track the
   // LEAD page beside the shared generator row, the others their single page
@@ -948,7 +985,7 @@ if ('IntersectionObserver' in window) {
       const mt = monoType[TRACKS.indexOf(t)];
       return mt === MONO_LEAD ? ['gen', 'lead']
         : mt === MONO_BASS ? ['gen', 'genopts']
-        : mt === MONO_ARP ? ['gen', 'arp', 'arpf1'] : ['gen'];
+        : mt === MONO_ARP ? ['gen', 'arp', 'arpf1', 'arpf2'] : ['gen'];
     }
     return t.name === 'SKANK' ? ['skank'] : t.name === 'CHORDS' ? ['comp'] : [];
   };
