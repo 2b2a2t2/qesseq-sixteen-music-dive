@@ -214,7 +214,9 @@ if ('IntersectionObserver' in window) {
   // SPAN octave folding past MIDI 127 back down, the MODE shape over it (the
   // pivot orders, CONV / DIV and INOUT, hang off PIVOT), then the INST
   // expansion.  RANDOM shuffles each octave group from a hash of the
-  // chord, so a static chord repeats exactly; RANDOM2 rerolls once a bar
+  // chord, so a static chord repeats exactly; RANDOM2 rerolls once a bar.
+  // Over that walk the F sub-page's per-step passes run in the firmware's
+  // order - MORPH, then WEIGHT, then MUTATE - each on its own roll
   function arpWalk(chord, row, idx) {
     if (!chord || !chord.length) return null;
     const sorted = chord.slice().sort((a, b) => a - b);
@@ -322,6 +324,14 @@ if ('IntersectionObserver' in window) {
       }
       out = k;
     }
+    // MORPH: fall back to the plain ascending walk for that share of steps,
+    // dropping both the MODE order and the INST expansion for the step and
+    // taking the canonical walk's own note at that position (Keyboard.cpp)
+    const morph = clamp(row.morph || 0, 0, 100);
+    if (morph && out.length && (arpRoll((h ^ 0x1B873593) >>> 0, idx) % 100) < morph) {
+      const k = idx % out.length;
+      out[k] = src[k % L];
+    }
     // WEIGHT: pull the step onto the pivot tone, in the same register
     // (Keyboard.cpp).  The roll hangs off the chord fingerprint and the
     // absolute position, so it is a per-step chance and not a fixed mask, and
@@ -335,6 +345,17 @@ if ('IntersectionObserver' in window) {
       while (pv > out[k]) pv -= 12;
       if (pv < 0) pv += 12;
       if (pv <= 127) out[k] = pv;
+    }
+    // MUTATE: swap the step for another chord tone, keeping its register.  The
+    // tone is lifted octaves until it sits at or just below the step, so the
+    // rhythm and the contour survive and only the note changes; a second roll
+    // picks which tone (Keyboard.cpp)
+    const mutate = clamp(row.mutate || 0, 0, 100);
+    if (mutate && out.length && (arpRoll((h ^ 0x7F4A7C15) >>> 0, idx) % 100) < mutate) {
+      const k = idx % out.length;
+      let v = src[arpRoll((h ^ 0xC2B2AE35) >>> 0, idx) % L];
+      while (v + 12 <= out[k]) v += 12;
+      if (v <= 127) out[k] = v;
     }
     return out.length ? out : null;
   }
@@ -381,8 +402,9 @@ if ('IntersectionObserver' in window) {
       // GEN window: LOW C1 and 2 octaves, the boot values (Gen.cpp)
       low: 1, range: 2,
       // ARP page: span 1 octave, MODE UP, INSERT OFF, SKIP off (SeqClock.cpp),
-      // PIVOT ROOT and WEIGHT 0% (F1 ORDER & SHAPE's third and fourth knobs)
-      span: 1, mode: 0, inst: 0, skip: 0, pivot: 0, weight: 0,
+      // PIVOT ROOT and WEIGHT 0% (F1 ORDER & SHAPE's third and fourth knobs),
+      // MORPH and MUTATE 0% (F2 MOTION's last and first)
+      span: 1, mode: 0, inst: 0, skip: 0, pivot: 0, weight: 0, morph: 0, mutate: 0,
       swing: 0, amt: 50,
       genre: 0, mood: 50, tens: 50, motion: 50, cad: 0, cpx: 50, phrase: 0, surp: 50
     };
@@ -831,20 +853,22 @@ if ('IntersectionObserver' in window) {
       { label: 'NOT%', min: 0, max: 100, get: t => t.page.notr, set: (t, v) => { t.page.notr = v; }, fmt: pctOf }
     ],
     // M2 ARP page: ENC2 SPAN, ENC3 SKIP, ENC4 MODE, ENC7 INSERT (Events.cpp,
-    // Display.cpp), plus PIVOT and WEIGHT from the F1 ORDER & SHAPE sub-page's
-    // ENC3 / ENC4, on the free slots beside MODE because PIVOT shapes four of
-    // the nine orders and WEIGHT pulls onto it on all nine.  The F sub-page
-    // knobs the card does not carry stay at the values the plain page implies
-    // (ORDER = MODE, STEP 1/1, MORPH / MUTATE 0, ENGINE off)
+    // Display.cpp), plus the four shaping knobs the firmware keeps on its F1
+    // ORDER & SHAPE and F2 MOTION sub-pages - PIVOT and WEIGHT (F1 ENC3 /
+    // ENC4), MUTATE (F2 ENC1) and MORPH (F2 ENC4) - fitted to the free slots
+    // so the plain row's knobs stay put.  MORPH takes ENC1, the slot the
+    // unmodelled ORDER knob would own, and MUTATE ENC8 beside INSERT, its F2
+    // neighbour.  The knobs the card does not carry stay at the plain-page
+    // values (ORDER = MODE, STEP 1/1, CYCLE 1bar, ENGINE off)
     arp: [
-      { label: '—', idle: true },
+      { label: 'MORPH', min: 0, max: 100, get: t => t.row.morph, set: (t, v) => { t.row.morph = v; }, fmt: pctOf },
       { label: 'SPAN', min: 1, max: 4, get: t => t.row.span, set: (t, v) => { t.row.span = v; }, fmt: v => v + ' oct' },
       { label: 'SKIP', min: 0, max: 1, get: t => t.row.skip, set: (t, v) => { t.row.skip = v; }, fmt: v => (v ? 'ON' : 'OFF') },
       { label: 'MODE', min: 0, max: ARP_MODES.length - 1, get: t => t.row.mode, set: (t, v) => { t.row.mode = v; }, fmt: v => ARP_MODES[v] },
       { label: 'PIVOT', min: 0, max: ARP_PIVOTS.length - 1, get: t => t.row.pivot, set: (t, v) => { t.row.pivot = v; }, fmt: v => ARP_PIVOTS[v] },
       { label: 'WEIGHT', min: 0, max: 100, get: t => t.row.weight, set: (t, v) => { t.row.weight = v; }, fmt: pctOf },
       { label: 'INSERT', min: 0, max: ARP_INSTS.length - 1, get: t => t.row.inst, set: (t, v) => { t.row.inst = v; }, fmt: v => ARP_INSTS[v] },
-      { label: '—', idle: true }
+      { label: 'MUTATE', min: 0, max: 100, get: t => t.row.mutate, set: (t, v) => { t.row.mutate = v; }, fmt: pctOf }
     ],
     // BASS page, F1 = the FULL options row: ENC1 TONES, ENC2 RANGE, ENC3 LOW,
     // ENC4 ALGO (Events.cpp).  RANGE and LOW are the ones the card carries
