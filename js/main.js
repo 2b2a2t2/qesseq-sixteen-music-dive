@@ -211,10 +211,12 @@ if ('IntersectionObserver' in window) {
     return best;
   }
   // values the plain page implies: the chord sorted low to high, one copy per
-  // SPAN octave folding past MIDI 127 back down, the MODE shape over it (the
-  // pivot orders, CONV / DIV and INOUT, hang off PIVOT), then the INST
-  // expansion.  RANDOM shuffles each octave group from a hash of the chord, so
-  // a static chord repeats exactly; RANDOM rerolls every CYCLE bars, and
+  // SPAN octave folding past MIDI 127 back down, the shape over it (MODE, or
+  // the F1 ORDER knob that overrides it; the pivot orders, CONV / DIV and
+  // INOUT, hang off PIVOT), then the INST expansion.  ORDER = PLAY keeps the
+  // chord in the order its keys arrived instead of sorting it, and still takes
+  // its shape from MODE.  RANDOM shuffles each octave group from a hash of the
+  // chord, so a static chord repeats exactly; RANDOM rerolls every CYCLE bars, and
   // RANDOM2 every CYCLE passes (the firmware's one `cycle`).
   // Over that walk the F sub-page's per-step passes run in the firmware's
   // order - MORPH, then WEIGHT, then MUTATE - each on its own roll
@@ -223,16 +225,25 @@ if ('IntersectionObserver' in window) {
     const sorted = chord.slice().sort((a, b) => a - b);
     const n = sorted.length;
     const span = clamp(row.span, 1, 4);
+    // ORDER 0 = the MODE knob, 1..3 = UP / DOWN / UPDN, 4..7 = the pivot
+    // shapes, 8 = PLAY: the walk keeps the chord as it arrived (Keyboard.cpp)
+    const pOrder = clamp(row.order || 0, 0, 8);
+    const src0 = pOrder === 8 ? chord : sorted;
     const src = [];
     for (let o = 0; o < span && src.length < ARP_MAX; o++) {
       for (let i = 0; i < n && src.length < ARP_MAX; i++) {
-        let v = sorted[i] + 12 * o;
+        let v = src0[i] + 12 * o;
         while (v > 127) v -= 12;
         src.push(v);
       }
     }
     const L = src.length;
     const mode = clamp(row.mode, 0, 8);
+    // 0 and 8 hand the shape back to MODE, 1..3 are the modes below it and
+    // 4..7 sit one above (ORDER's list skips RANDOM / RANDOM2, which it
+    // cannot select - those stay MODE's own)
+    const order = (pOrder === 0 || pOrder === 8) ? mode
+      : pOrder <= 3 ? pOrder - 1 : pOrder + 1;
     const inst = clamp(row.inst, 0, 4);
     const cfg = clamp(row.cycle || 0, 0, 4);
     // CYCLE = bars between the reshuffles that hang off it (16 steps a bar).
@@ -251,15 +262,15 @@ if ('IntersectionObserver' in window) {
       h = (h ^ sorted[i]) >>> 0;
       h = Math.imul(h, 16777619) >>> 0;
     }
-    h = (Math.imul(h, 2654435761) + span * 977 + mode * 131 + pivotIdx) >>> 0;
-    if (mode === 1) {                          // DOWN
+    h = (Math.imul(h, 2654435761) + span * 977 + order * 131 + pivotIdx) >>> 0;
+    if (order === 1) {                         // DOWN
       ord = src.slice().reverse();
-    } else if (mode === 2 && L > 1) {          // UPDOWN: turning points once
+    } else if (order === 2 && L > 1) {         // UPDOWN: turning points once
       const k = src.slice();
       for (let i = L - 2; i > 0; i--) k.push(src[i]);
       ord = k; M = k.length;
-    } else if (mode === 3 || mode === 4) {    // RANDOM / RANDOM2
-      if (mode === 4) {                       // the pass, not the bar, is the unit
+    } else if (order === 3 || order === 4) {  // RANDOM / RANDOM2
+      if (order === 4) {                      // the pass, not the bar, is the unit
         const e0 = expandSeq(src, inst).length;
         if (e0) cycle = Math.floor(Math.floor(idx / e0) / (1 << cfg));
       }
@@ -276,7 +287,7 @@ if ('IntersectionObserver' in window) {
           const t = ord[a]; ord[a] = ord[b]; ord[b] = t;
         }
       }
-    } else if (mode === 5) {                   // OUTIN: low, high, in, in...
+    } else if (order === 5) {                  // OUTIN: low, high, in, in...
       const k = [];
       let lo = 0, hi = L - 1;
       while (lo <= hi && k.length < ARP_MAX) {
@@ -284,7 +295,7 @@ if ('IntersectionObserver' in window) {
         if (lo++ < hi) k.push(src[hi--]);
       }
       ord = k; M = k.length;
-    } else if (mode === 6) {                   // INOUT: from the pivot outward
+    } else if (order === 6) {                  // INOUT: from the pivot outward
       const piv = pivotIdx;
       const k = [src[piv]];
       for (let d = 1; k.length < L && d < L; d++) {
@@ -292,7 +303,7 @@ if ('IntersectionObserver' in window) {
         if (k.length < L && piv + d < L) k.push(src[piv + d]);
       }
       ord = k; M = k.length;
-    } else if (mode === 7 || mode === 8) {     // CONV / DIV by distance
+    } else if (order === 7 || order === 8) {   // CONV / DIV by distance
       const piv = pivotIdx;
       const used = new Array(L).fill(false);
       const k = [];
@@ -301,7 +312,7 @@ if ('IntersectionObserver' in window) {
         for (let i = 0; i < L; i++) {
           if (used[i]) continue;
           const d = Math.abs(i - piv);
-          if (best < 0 || (mode === 8 ? d < bd : d > bd)) { best = i; bd = d; }
+          if (best < 0 || (order === 8 ? d < bd : d > bd)) { best = i; bd = d; }
         }
         if (best < 0) break;
         used[best] = true;
@@ -442,7 +453,7 @@ if ('IntersectionObserver' in window) {
       // and fourth knobs), MORPH and MUTATE 0% (F2 MOTION's last and first),
       // INSERT FOLLOW and CYCLE 1bar (F2's second and third)
       span: 1, mode: 0, inst: 0, skip: 0, step: 0, pivot: 0, weight: 0,
-      morph: 0, mutate: 0, ins: 0, cycle: 0,
+      morph: 0, mutate: 0, ins: 0, cycle: 0, order: 0,
       swing: 0, amt: 50,
       genre: 0, mood: 50, tens: 50, motion: 50, cad: 0, cpx: 50, phrase: 0, surp: 50
     };
@@ -498,6 +509,10 @@ if ('IntersectionObserver' in window) {
   // the ARP page's own vocabulary (SeqClock.h seqArpModeName / seqArpInstName)
   const ARP_MODES = ['UP', 'DOWN', 'UPDOWN', 'RANDOM', 'RANDOM2', 'OUTIN', 'INOUT', 'CONV', 'DIV'];
   const ARP_INSTS = ['OFF', 'HI', 'LOW', '3F1B', '4F2B'];
+  // F1 ORDER & SHAPE's ENC1 walk list (seqArpPValue): 0 follows MODE, 1..3 are
+  // the plain modes, 4..7 the pivot shapes, and 8 = PLAY keeps the chord in
+  // the order its keys arrived
+  const ARP_ORDERS = ['MODE', 'UP', 'DOWN', 'UPDN', 'OUTIN', 'INOUT', 'CONV', 'DIV', 'PLAY'];
   const ARP_PIVOTS = ['ROOT', '5TH', 'TOP', 'LOW', 'CTR'];   // seqArpPValue
   // F1 ORDER & SHAPE's ENC2 skip patterns (arpSlotT[0], Keyboard.cpp's fwdT/bkT)
   const ARP_STEPS = ['1/1', '2/1', '3/1', '2/2', '3/2', '4/2'];
@@ -901,9 +916,9 @@ if ('IntersectionObserver' in window) {
     // ENC4), MUTATE (F2 ENC1) and MORPH (F2 ENC4) - fitted to the free slots
     // so the plain row's knobs stay put.  MORPH takes ENC1, the slot the
     // unmodelled ORDER knob would own, and MUTATE ENC8 beside INSERT, its F2
-    // neighbour.  STEP has a slot of its own on the ARP ORDER page below, and
-    // the knobs the card does not carry stay at the plain-page values
-    // (ORDER = MODE, CYCLE 1bar, ENGINE off)
+    // neighbour.  STEP and ORDER have slots of their own on the ARP ORDER page
+    // below, and the knobs the card does not carry stay at the plain-page
+    // values (CYCLE 1bar, ENGINE off)
     arp: [
       { label: 'MORPH', min: 0, max: 100, get: t => t.row.morph, set: (t, v) => { t.row.morph = v; }, fmt: pctOf },
       { label: 'SPAN', min: 1, max: 4, get: t => t.row.span, set: (t, v) => { t.row.span = v; }, fmt: v => v + ' oct' },
@@ -915,12 +930,13 @@ if ('IntersectionObserver' in window) {
       { label: 'MUTATE', min: 0, max: 100, get: t => t.row.mutate, set: (t, v) => { t.row.mutate = v; }, fmt: pctOf }
     ],
     // M2 ARP ORDER page: the device's own ARP ORDER sub-page in its slot order
-    // (arpSlotT[0]) - ORDER, STEP, PIVOT, WEIGHT.  ORDER is not modelled (the
-    // MODE knob is what carries the walk shape here), PIVOT and WEIGHT read the
-    // same state the ARP page shows, and ENC5..8 fall through to the base knobs
-    // on the device, so the card leaves them as its usual idle cells
+    // (arpSlotT[0]) - ORDER, STEP, PIVOT, WEIGHT.  ORDER overrides MODE's shape
+    // (MODE keeps it; PLAY sorts nothing and plays the chord as it arrived,
+    // still shaped by MODE), PIVOT and WEIGHT read the same state the ARP page
+    // shows, and ENC5..8 fall through to the base knobs on the device, so the
+    // card leaves them as its usual idle cells
     arpf1: [
-      { label: 'ORDER', dash: true },
+      { label: 'ORDER', min: 0, max: ARP_ORDERS.length - 1, get: t => t.row.order, set: (t, v) => { t.row.order = v; }, fmt: v => ARP_ORDERS[v] },
       { label: 'STEP', min: 0, max: ARP_STEPS.length - 1, get: t => t.row.step, set: (t, v) => { t.row.step = v; }, fmt: v => ARP_STEPS[v] },
       { label: 'PIVOT', min: 0, max: ARP_PIVOTS.length - 1, get: t => t.row.pivot, set: (t, v) => { t.row.pivot = v; }, fmt: v => ARP_PIVOTS[v] },
       { label: 'WEIGHT', min: 0, max: 100, get: t => t.row.weight, set: (t, v) => { t.row.weight = v; }, fmt: pctOf },
