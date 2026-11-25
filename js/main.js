@@ -210,6 +210,60 @@ if ('IntersectionObserver' in window) {
     }
     return best;
   }
+  // arpEngPass (Keyboard.cpp): one engine pass over `range` positions, built
+  // from (seed, params) alone, so nothing is stored and SEED undoes it.  MARKOV
+  // leaps by DEPTH that SMOOTH pulls back to one, WALK moves a fixed STEP that
+  // DRIFT steers and REFLECT turns at the edges, and MEMORY holds a slot, so
+  // 100 freezes the pass.  `opt` is the F4 row's four knobs at their defaults
+  function arpEngPass(seed, engine, range, start, depth, mem, opt, n) {
+    const out = new Array(n).fill(0);
+    if (!range || !n || range === 1) return out;
+    let st = (seed || 0x9E3779B9) >>> 0;
+    let pos = start >= range ? range - 1 : start;
+    let dir = 1;
+    let maxJump = 1 + Math.floor((depth * (range - 1)) / 100);
+    if (maxJump < 1) maxJump = 1;
+    if (maxJump > range - 1) maxJump = range - 1;
+    // MARKOV: JUMP widens the depth-derived leap range (0 = depth alone,
+    // 100 = twice as far), so it stays a shaping knob and not a dead one
+    let mJump = maxJump;
+    if (engine === 1) {
+      mJump = maxJump + Math.floor((maxJump * opt[0]) / 100);
+      if (mJump < 1) mJump = 1;
+      if (mJump > range - 1) mJump = range - 1;
+    }
+    for (let i = 0; i < n; i++) {
+      out[i] = pos;
+      st ^= st << 13; st >>>= 0;
+      st ^= st >>> 17;
+      st ^= st << 5; st >>>= 0;
+      const roll = st & 0xFFFF;
+      const pct = roll % 100;
+      if (engine === 1) {
+        if (pct >= mem) {                              // MEMORY holds the slot
+          let jump = 1 + ((roll >>> 7) % mJump);
+          if (opt[1] && ((roll >>> 9) % 100) < opt[1]) jump = 1;   // SMOOTH
+          pos += ((roll >>> 5) & 1) ? -jump : jump;
+        }
+      } else {                                         // WALK
+        const stepSz = 1 + Math.floor((opt[0] * 3) / 100);   // STEP 1..4
+        if (pct >= mem) {
+          if (((roll >>> 7) % 100) < opt[2])             // DRIFT steers
+            dir = ((roll >>> 9) & 1) ? 1 : -1;
+          pos += dir * stepSz;
+          if (pos < 0 || pos >= range) {
+            if (opt[1] >= 50) {                        // REFLECT
+              dir = -dir;
+              pos += 2 * dir * stepSz;
+            }
+          }
+        }
+      }
+      if (pos < 0) pos = 0;
+      if (pos >= range) pos = range - 1;
+    }
+    return out;
+  }
   // values the plain page implies: the chord sorted low to high, one copy per
   // SPAN octave folding past MIDI 127 back down, the shape over it (MODE, or
   // the F1 ORDER knob that overrides it; the pivot orders, CONV / DIV and
@@ -370,7 +424,8 @@ if ('IntersectionObserver' in window) {
     const ins = clamp(row.ins || 0, 0, 6);
     const instEff = ins === 6 ? arpRoll((h ^ 0x51ED270B) >>> 0, cycle & 0xFFFF) % 5
       : ins ? ins - 1 : inst;
-    const out = expandSeq(ord.slice(0, M), instEff);
+    const buf = expandSeq(ord.slice(0, M), instEff);   // the pass the engine walks
+    let out = buf.slice();
     // MORPH: fall back to the plain ascending walk for that share of steps,
     // dropping both the MODE order and the INST expansion for the step and
     // taking the canonical walk's own note at that position (Keyboard.cpp)
@@ -403,6 +458,39 @@ if ('IntersectionObserver' in window) {
       let v = src[arpRoll((h ^ 0xC2B2AE35) >>> 0, idx) % L];
       while (v + 12 <= out[k]) v += 12;
       if (v <= 127) out[k] = v;
+    }
+    // ENGINE: the pass is rebuilt from (chord, params, SEED) for one engine
+    // cycle, and the firmware plays arpBuf[ep[outIdx]] - so the card returns the
+    // same permutation, position i now sounding out[ep[i]].  TARGET and CLOCK
+    // are the device's F4 knobs and stay at their defaults here (ORDER, PASS),
+    // which makes the pass itself the reroll point RATE divides up
+    const eng = clamp(row.eng || 0, 0, 2);
+    if (eng && out.length) {
+      const E = out.length;
+      const rate = clamp(row.rate === undefined ? 50 : row.rate, 0, 100);
+      const depth = clamp(row.depth === undefined ? 30 : row.depth, 0, 100);
+      const mem = clamp(row.mem === undefined ? 50 : row.mem, 0, 100);
+      const seed = clamp(row.seed === undefined ? 7 : row.seed, 0, 63);
+      const bias = clamp(row.bias || 0, 0, 6);
+      const period = 1 + Math.floor((E * (100 - rate)) / 100);
+      const ecyc = Math.floor(idx / period);
+      const es = (h ^ Math.imul(0x9E3779B9, seed + 1) ^
+        Math.imul(0x85EBCA6B, ecyc + 1)) >>> 0;
+      // BIAS SPARSE lifts DEPTH to 60, so the walk leaps instead of creeping
+      const d = bias === 5 && depth < 60 ? 60 : depth;
+      const ep = arpEngPass(es, eng, E, pivotIdx % E, d, mem, ARP_OPT, E);
+      // arpBuf, not the MORPH / WEIGHT / MUTATE result: the firmware picks the
+      // engine's note out of the expanded pass itself
+      const k = new Array(E);
+      for (let i = 0; i < E; i++) k[i] = buf[ep[i]];
+      // BIAS HIGH / LOW then moves the whole result an octave, in range
+      if (bias === 1 || bias === 2) {
+        for (let i = 0; i < E; i++) {
+          if (bias === 1) { if (k[i] + 12 <= 127) k[i] += 12; }
+          else if (k[i] >= 12) k[i] -= 12;
+        }
+      }
+      out = k;
     }
     return out.length ? out : null;
   }
@@ -454,6 +542,9 @@ if ('IntersectionObserver' in window) {
       // INSERT FOLLOW and CYCLE 1bar (F2's second and third)
       span: 1, mode: 0, inst: 0, skip: 0, step: 0, pivot: 0, weight: 0,
       morph: 0, mutate: 0, ins: 0, cycle: 0, order: 0,
+      // ARP GENERATIVE (F3): ENGINE off, then the firmware's own defaults -
+      // RATE 50, DEPTH 30, MEMORY 50, SEED 7, BIAS NONE (arpPDefT)
+      eng: 0, rate: 50, depth: 30, mem: 50, seed: 7, bias: 0,
       swing: 0, amt: 50,
       genre: 0, mood: 50, tens: 50, motion: 50, cad: 0, cpx: 50, phrase: 0, surp: 50
     };
@@ -519,6 +610,12 @@ if ('IntersectionObserver' in window) {
   // F2 MOTION's INSERT list (seqArpPValue) and its CYCLE periods
   const ARP_INSERS = ['FOLLOW', 'OFF', 'HI', 'LOW', '3F1B', '4F2B', 'RAND'];
   const ARP_CYCLES = ['1bar', '2bar', '4bar', '8bar', '16bar'];
+  // F3 GENERATIVE's ENGINE and BIAS lists (seqArpPValue), and the F4 OPT values
+  // an unvisited F4 means on device (arpPDefT): JUMP / SMOOTH for MARKOV, STEP /
+  // REFLECT / DRIFT for WALK, REST unused by arpEngPass
+  const ARP_ENGINES = ['OFF', 'MARKOV', 'WALK'];
+  const ARP_BIASES = ['NONE', 'HIGH', 'LOW', 'ROOT', 'PIVOT', 'SPARSE', 'DENSE'];
+  const ARP_OPT = [40, 50, 0, 0];
   const ARP_MAX = 64;                                  // ARP_SEQ_MAX
   const arpIdx = TRACKS.map(() => 0);                  // the walk's position
   const MONO_TYPE_NAMES = ['ROOT', 'BASS', 'ARP', 'STRUM', 'LEAD'];
@@ -916,9 +1013,9 @@ if ('IntersectionObserver' in window) {
     // ENC4), MUTATE (F2 ENC1) and MORPH (F2 ENC4) - fitted to the free slots
     // so the plain row's knobs stay put.  MORPH takes ENC1, the slot the
     // unmodelled ORDER knob would own, and MUTATE ENC8 beside INSERT, its F2
-    // neighbour.  STEP and ORDER have slots of their own on the ARP ORDER page
-    // below, and the knobs the card does not carry stay at the plain-page
-    // values (CYCLE 1bar, ENGINE off)
+    // neighbour.  STEP and ORDER have slots of their own on the ARP ORDER page,
+    // the engine has the ARP GENERATIVE page, and the knobs the card does not
+    // carry stay at their plain-page values (CYCLE 1bar, ENGINE off)
     arp: [
       { label: 'MORPH', min: 0, max: 100, get: t => t.row.morph, set: (t, v) => { t.row.morph = v; }, fmt: pctOf },
       { label: 'SPAN', min: 1, max: 4, get: t => t.row.span, set: (t, v) => { t.row.span = v; }, fmt: v => v + ' oct' },
@@ -954,6 +1051,25 @@ if ('IntersectionObserver' in window) {
       { label: 'MORPH', min: 0, max: 100, get: t => t.row.morph, set: (t, v) => { t.row.morph = v; }, fmt: pctOf },
       { label: '—', idle: true }, { label: '—', idle: true },
       { label: '—', idle: true }, { label: '—', idle: true }
+    ],
+    // M2 ARP GENERATIVE page: the device's own sub-page in its slot order
+    // (arpSlotT[2]) - ENGINE, RATE, DEPTH, MEMORY, BIAS, SEED on ENC2..7.  On
+    // device ENC1 and ENC8 fall through to the base OCT and PROB knobs, which
+    // the card carries on its GEN row, so they stay idle cells here.  ENGINE
+    // runs arpEngPass over the expanded pass: RATE is how much of a pass plays
+    // before the seed moves on, DEPTH MARKOV's leap range (WALK's step size is
+    // fixed, so DEPTH does nothing there), MEMORY how often it holds a slot,
+    // SEED the reroll and BIAS the shape of it (SPARSE widens DEPTH, HIGH / LOW
+    // move the octave)
+    arpf3: [
+      { label: '—', idle: true },
+      { label: 'ENGINE', min: 0, max: ARP_ENGINES.length - 1, get: t => t.row.eng, set: (t, v) => { t.row.eng = v; }, fmt: v => ARP_ENGINES[v] },
+      { label: 'RATE', min: 0, max: 100, get: t => t.row.rate, set: (t, v) => { t.row.rate = v; }, fmt: pctOf },
+      { label: 'DEPTH', min: 0, max: 100, get: t => t.row.depth, set: (t, v) => { t.row.depth = v; }, fmt: pctOf },
+      { label: 'MEMORY', min: 0, max: 100, get: t => t.row.mem, set: (t, v) => { t.row.mem = v; }, fmt: pctOf },
+      { label: 'BIAS', min: 0, max: ARP_BIASES.length - 1, get: t => t.row.bias, set: (t, v) => { t.row.bias = v; }, fmt: v => ARP_BIASES[v] },
+      { label: 'SEED', min: 0, max: 63, get: t => t.row.seed, set: (t, v) => { t.row.seed = v; } },
+      { label: '—', idle: true }
     ],
     // BASS page, F1 = the FULL options row: ENC1 TONES, ENC2 RANGE, ENC3 LOW,
     // ENC4 ALGO (Events.cpp).  RANGE and LOW are the ones the card carries
@@ -991,7 +1107,7 @@ if ('IntersectionObserver' in window) {
   };
   const PAGE_HEAD = { drum: 'DRUM PATTERN', gen: 'GENERATOR',
     genopts: 'BASS OPTIONS', lead: 'LEAD', arp: 'ARP', arpf1: 'ARP ORDER',
-    arpf2: 'ARP MOTION' };
+    arpf2: 'ARP MOTION', arpf3: 'ARP GENERATIVE' };
   // a track owns an ordered page list: M2 opens the first, M2 again walks on.
   // A BASS track carries the BASS page and its options page, a LEAD track the
   // LEAD page beside the shared generator row, the others their single page
@@ -1001,7 +1117,7 @@ if ('IntersectionObserver' in window) {
       const mt = monoType[TRACKS.indexOf(t)];
       return mt === MONO_LEAD ? ['gen', 'lead']
         : mt === MONO_BASS ? ['gen', 'genopts']
-        : mt === MONO_ARP ? ['gen', 'arp', 'arpf1', 'arpf2'] : ['gen'];
+        : mt === MONO_ARP ? ['gen', 'arp', 'arpf1', 'arpf2', 'arpf3'] : ['gen'];
     }
     return t.name === 'SKANK' ? ['skank'] : t.name === 'CHORDS' ? ['comp'] : [];
   };
