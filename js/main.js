@@ -461,9 +461,11 @@ if ('IntersectionObserver' in window) {
     }
     // ENGINE: the pass is rebuilt from (chord, params, SEED) for one engine
     // cycle, and the firmware plays arpBuf[ep[outIdx]] - so the card returns the
-    // same permutation, position i now sounding out[ep[i]].  TARGET and CLOCK
-    // are the device's F4 knobs and stay at their defaults here (ORDER, PASS),
-    // which makes the pass itself the reroll point RATE divides up
+    // same permutation, position i now sounding buf[ep[i]].  F4's TARGET picks
+    // which half of that the engine drives: ORDER reorders the pass, PITCH
+    // shifts it by an octave walk, BOTH does the two in that order.  CLOCK sets
+    // the reroll boundary - one step, one pass, a bar (16 steps) or a phrase
+    // (64) - which RATE then divides up, and OPT1..3 shape the pass itself
     const eng = clamp(row.eng || 0, 0, 2);
     if (eng && out.length) {
       const E = out.length;
@@ -472,17 +474,40 @@ if ('IntersectionObserver' in window) {
       const mem = clamp(row.mem === undefined ? 50 : row.mem, 0, 100);
       const seed = clamp(row.seed === undefined ? 7 : row.seed, 0, 63);
       const bias = clamp(row.bias || 0, 0, 6);
-      const period = 1 + Math.floor((E * (100 - rate)) / 100);
+      const tgt = clamp(row.target || 0, 0, 2);
+      const clk = clamp(row.clock === undefined ? 1 : row.clock, 0, 3);
+      // OPT4 (REST) is never read, so it never reaches arpEngPass
+      const opt = [clamp(row.opt1 === undefined ? 40 : row.opt1, 0, 100),
+        clamp(row.opt2 === undefined ? 50 : row.opt2, 0, 100),
+        clamp(row.opt3 || 0, 0, 100), 0];
+      // CLOCK: STEP re-rolls every step, PASS once a pass, BAR every 16 steps,
+      // PHRASE every 64; RATE keeps that boundary for 100 and shrinks it to one
+      const bound = clk === 1 ? E : clk === 2 ? 16 : clk === 3 ? 64 : 1;
+      const period = 1 + Math.floor((bound * (100 - rate)) / 100);
       const ecyc = Math.floor(idx / period);
       const es = (h ^ Math.imul(0x9E3779B9, seed + 1) ^
         Math.imul(0x85EBCA6B, ecyc + 1)) >>> 0;
       // BIAS SPARSE lifts DEPTH to 60, so the walk leaps instead of creeping
       const d = bias === 5 && depth < 60 ? 60 : depth;
-      const ep = arpEngPass(es, eng, E, pivotIdx % E, d, mem, ARP_OPT, E);
-      // arpBuf, not the MORPH / WEIGHT / MUTATE result: the firmware picks the
-      // engine's note out of the expanded pass itself
-      const k = new Array(E);
-      for (let i = 0; i < E; i++) k[i] = buf[ep[i]];
+      let k = out.slice();             // PITCH on its own starts at the step
+      if (tgt === 0 || tgt === 2) {
+        const ep = arpEngPass(es, eng, E, pivotIdx % E, d, mem, opt, E);
+        // arpBuf, not the MORPH / WEIGHT / MUTATE result: the firmware picks
+        // the engine's note out of the expanded pass itself
+        k = new Array(E);
+        for (let i = 0; i < E; i++) k[i] = buf[ep[i]];
+      }
+      if (tgt === 1 || tgt === 2) {
+        // PITCH: a second walk over three slots picks an octave per step, so
+        // the engine shifts the note instead of reordering the pass
+        const opk = arpEngPass((es ^ 0x27D4EB2F) >>> 0, eng, 3, 1, 60, mem, opt, E);
+        for (let i = 0; i < E; i++) {
+          let v = k[i] + 12 * (opk[i] - 1);
+          while (v < 0) v += 12;
+          while (v > 127) v -= 12;
+          k[i] = v;
+        }
+      }
       // BIAS HIGH / LOW then moves the whole result an octave, in range
       if (bias === 1 || bias === 2) {
         for (let i = 0; i < E; i++) {
@@ -545,6 +570,9 @@ if ('IntersectionObserver' in window) {
       // ARP GENERATIVE (F3): ENGINE off, then the firmware's own defaults -
       // RATE 50, DEPTH 30, MEMORY 50, SEED 7, BIAS NONE (arpPDefT)
       eng: 0, rate: 50, depth: 30, mem: 50, seed: 7, bias: 0,
+      // ARP OPTIONS (F4): JUMP 40, SMOOTH 50, STAY 0, TARGET ORDER and CLOCK
+      // PASS - the same arpPDefT slots as the device boots with
+      opt1: 40, opt2: 50, opt3: 0, target: 0, clock: 1,
       swing: 0, amt: 50,
       genre: 0, mood: 50, tens: 50, motion: 50, cad: 0, cpx: 50, phrase: 0, surp: 50
     };
@@ -610,12 +638,20 @@ if ('IntersectionObserver' in window) {
   // F2 MOTION's INSERT list (seqArpPValue) and its CYCLE periods
   const ARP_INSERS = ['FOLLOW', 'OFF', 'HI', 'LOW', '3F1B', '4F2B', 'RAND'];
   const ARP_CYCLES = ['1bar', '2bar', '4bar', '8bar', '16bar'];
-  // F3 GENERATIVE's ENGINE and BIAS lists (seqArpPValue), and the F4 OPT values
-  // an unvisited F4 means on device (arpPDefT): JUMP / SMOOTH for MARKOV, STEP /
-  // REFLECT / DRIFT for WALK, REST unused by arpEngPass
+  // F3 GENERATIVE's ENGINE and BIAS lists, and F4 ENGINE OPTS' TARGET / CLOCK
+  // lists (seqArpPValue): which half of the walk the engine drives, and where
+  // its reroll boundary sits
   const ARP_ENGINES = ['OFF', 'MARKOV', 'WALK'];
   const ARP_BIASES = ['NONE', 'HIGH', 'LOW', 'ROOT', 'PIVOT', 'SPARSE', 'DENSE'];
-  const ARP_OPT = [40, 50, 0, 0];
+  const ARP_TARGETS = ['ORDER', 'PITCH', 'BOTH'];
+  const ARP_CLOCKS = ['STEP', 'PASS', 'BAR', 'PHRASE'];
+  // the armed engine's own four options carry its names (seqArpPName): MARKOV
+  // steers with JUMP / SMOOTH / STAY, WALK with STEP / REFLECT / DRIFT.  REST is
+  // the fourth on both lists, and arpEngPass never reads opt[3]
+  const ARP_OPT_NAMES = {
+    MARKOV: ['JUMP', 'SMOOTH', 'STAY'],
+    WALK: ['STEP', 'REFLECT', 'DRIFT']
+  };
   const ARP_MAX = 64;                                  // ARP_SEQ_MAX
   const arpIdx = TRACKS.map(() => 0);                  // the walk's position
   const MONO_TYPE_NAMES = ['ROOT', 'BASS', 'ARP', 'STRUM', 'LEAD'];
@@ -1071,6 +1107,27 @@ if ('IntersectionObserver' in window) {
       { label: 'SEED', min: 0, max: 63, get: t => t.row.seed, set: (t, v) => { t.row.seed = v; } },
       { label: '—', idle: true }
     ],
+    // M2 ARP OPTIONS page: the device's own F4 sub-page in its slot order
+    // (arpSlotT[3]) - the armed engine's four options on ENC1..4, then TARGET
+    // and CLOCK on ENC5..6.  MARKOV reads JUMP as a wider DEPTH-derived leap and
+    // SMOOTH as the pull back to one slot; WALK reads STEP as its step size
+    // (1..4), REFLECT as a number it compares with 50 and DRIFT as the share
+    // that steers the direction.  MEMORY holds either engine in place.  What
+    // neither branch reads is drawn as a name only: REST (opt[3]) on both
+    // engines, and STAY (opt[2]) on MARKOV, which only WALK's DRIFT touches
+    arpf4: [
+      { label: t => ARP_OPT_NAMES[t.row.eng === 2 ? 'WALK' : 'MARKOV'][0],
+        min: 0, max: 100, get: t => t.row.opt1, set: (t, v) => { t.row.opt1 = v; }, fmt: pctOf },
+      { label: t => ARP_OPT_NAMES[t.row.eng === 2 ? 'WALK' : 'MARKOV'][1],
+        min: 0, max: 100, get: t => t.row.opt2, set: (t, v) => { t.row.opt2 = v; }, fmt: pctOf },
+      { label: t => ARP_OPT_NAMES[t.row.eng === 2 ? 'WALK' : 'MARKOV'][2],
+        dash: t => t.row.eng !== 2,
+        min: 0, max: 100, get: t => t.row.opt3, set: (t, v) => { t.row.opt3 = v; }, fmt: pctOf },
+      { label: 'REST', dash: true },
+      { label: 'TARGET', min: 0, max: ARP_TARGETS.length - 1, get: t => t.row.target, set: (t, v) => { t.row.target = v; }, fmt: v => ARP_TARGETS[v] },
+      { label: 'CLOCK', min: 0, max: ARP_CLOCKS.length - 1, get: t => t.row.clock, set: (t, v) => { t.row.clock = v; }, fmt: v => ARP_CLOCKS[v] },
+      { label: '—', idle: true }, { label: '—', idle: true }
+    ],
     // BASS page, F1 = the FULL options row: ENC1 TONES, ENC2 RANGE, ENC3 LOW,
     // ENC4 ALGO (Events.cpp).  RANGE and LOW are the ones the card carries
     genopts: [
@@ -1107,7 +1164,7 @@ if ('IntersectionObserver' in window) {
   };
   const PAGE_HEAD = { drum: 'DRUM PATTERN', gen: 'GENERATOR',
     genopts: 'BASS OPTIONS', lead: 'LEAD', arp: 'ARP', arpf1: 'ARP ORDER',
-    arpf2: 'ARP MOTION', arpf3: 'ARP GENERATIVE' };
+    arpf2: 'ARP MOTION', arpf3: 'ARP GENERATIVE', arpf4: 'ARP OPTIONS' };
   // a track owns an ordered page list: M2 opens the first, M2 again walks on.
   // A BASS track carries the BASS page and its options page, a LEAD track the
   // LEAD page beside the shared generator row, the others their single page
@@ -1117,7 +1174,7 @@ if ('IntersectionObserver' in window) {
       const mt = monoType[TRACKS.indexOf(t)];
       return mt === MONO_LEAD ? ['gen', 'lead']
         : mt === MONO_BASS ? ['gen', 'genopts']
-        : mt === MONO_ARP ? ['gen', 'arp', 'arpf1', 'arpf2', 'arpf3'] : ['gen'];
+        : mt === MONO_ARP ? ['gen', 'arp', 'arpf1', 'arpf2', 'arpf3', 'arpf4'] : ['gen'];
     }
     return t.name === 'SKANK' ? ['skank'] : t.name === 'CHORDS' ? ['comp'] : [];
   };
@@ -1415,6 +1472,9 @@ if ('IntersectionObserver' in window) {
   const paramPos = (v, min, max) => clamp(Math.round(((v - min) / (max - min)) * 127), 0, 127);
   // a spec cell's bound can depend on the track (TYPE carries two lists)
   const specVal = (v, t) => (typeof v === 'function' ? v(t) : v);
+  // a page cell can also go dead with the track's own state - F4's STAY is only
+  // read by the WALK branch - so `dash` may be a predicate too
+  const specDash = (sp, t) => (typeof sp.dash === 'function' ? sp.dash(t) : sp.dash);
 
   function knobPos(i) {
     const t = TRACKS[current];
@@ -1571,7 +1631,7 @@ if ('IntersectionObserver' in window) {
       if (pageIdx >= 0) {
         // the open page owns the row: TIE% moves in 1s, HITS in whole stabs
         const row = (PAGE_ROWS[pageOf(t)] || [])[i];
-        if (!row || row.idle || !row.get || !row.set) return;
+        if (!row || row.idle || specDash(row, t) || !row.get || !row.set) return;
         row.set(t, clamp(row.get(t) + steps, row.min, row.max));
         // every knob on the drum page rebuilds the pattern live
         if (pageOf(t) === 'drum') { drumProduce(current); paint(); }
@@ -1748,8 +1808,8 @@ if ('IntersectionObserver' in window) {
     const rows = page ? PAGE_ROWS[page] : null;
     seqCells.forEach((cell, i) => {
       const row = rows ? rows[i] : null;
-      if (cell.b) cell.b.textContent = row ? row.label : baseLabels[i];
-      if (row && !row.idle && row.get && cell.s) {
+      if (cell.b) cell.b.textContent = row ? specVal(row.label, t) : baseLabels[i];
+      if (row && !row.idle && !specDash(row, t) && row.get && cell.s) {
         const val = row.get(t);
         cell.s.textContent = row.fmt ? row.fmt(val) : String(val);
       } else if (row && cell.s) {
