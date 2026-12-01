@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+        xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+  <url>
+    <loc>https://wipidim.com/</loc>
+    <lastmod>2026-12-01</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>1.0</priority>
+    <image:image>
+      <image:loc>https://wipidim.com/assets/web/qesseq16-angle-cutout-lg.webp</image:loc>
+      <image:title>QESSEQ 16 — Advanced MIDI Sequencer by WipidiM</image:title>
+    </image:image>
+  </url>
+</urlset>
