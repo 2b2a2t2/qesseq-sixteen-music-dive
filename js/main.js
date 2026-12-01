@@ -670,34 +670,6 @@ if ('IntersectionObserver' in window) {
   const fxOf = TRACKS.map(t => voicesOf(t).map(() => new Uint8Array(STEPS_MAX)));
   const typeOf = TRACKS.map(t => voicesOf(t).map(() => new Uint8Array(STEPS_MAX)));
   const ratOf = TRACKS.map(t => voicesOf(t).map(() => new Uint8Array(STEPS_MAX)));
-  // CC MOTION (Mot.h/cpp): a track is a channel on the device, so every one
-  // carries four lanes of 64 values that the playhead sends as the CC its DEST
-  // knob sends.  A lane loops on its own LEN, independent of the note pattern:
-  // a 4-step fade repeats inside a 16-step pattern, a 64-step sweep runs four
-  // bars over it.  RAM only, like every pattern field.
-  const MOT_LANES = 4, MOT_STEPS = 64, MOT_NONE = 255;
-  const MOT_SPEEDS = ['1/64', '1/32', '1/16', '1/8', '1/4', '1/2', '1'];   // motSpeedName
-  const mot = TRACKS.map(() => Array.from({ length: MOT_LANES }, (_, l) => ({
-    dest: l + 1,                 // boot: lane A..D ride ENC1..ENC4 (motInit)
-    len: 16,                     // ...over one bar
-    speed: 6,                    // ...one update per step
-    val: new Uint8Array(MOT_STEPS).fill(MOT_NONE)
-  })));
-  const motSmooth = TRACKS.map(() => 0);        // retime ON/OFF, per channel
-  const motOvdub = TRACKS.map(() => 0);         // OVERDUB ON/OFF, per channel
-  const motArmed = TRACKS.map(() => 0);         // the motion record arm
-  const motPos = TRACKS.map(() => new Uint8Array(MOT_LANES));           // each lane's own phase
-  const motSent = TRACKS.map(() => new Int16Array(MOT_LANES).fill(-1)); // last value on the wire
-  const motCc = TRACKS.map(() => new Uint8Array(8));                    // the knob's CC, as last sent
-  const motUndo = TRACKS.map(() => Array.from({ length: MOT_LANES }, () => null));
-  const motGen = TRACKS.map(() => 0);           // a fresh arm punches in fresh lanes
-  const motPass = TRACKS.map(() => new Uint8Array(MOT_LANES));
-  const motTake = TRACKS.map(() => ({ pass: 0, left: 0, lane: new Uint8Array(MOT_LANES) }));
-  let motSelLane = 0;                           // the lane page's ENC1, as on the panel
-  const motLane = t => mot[TRACKS.indexOf(t)][motSelLane];
-  const motLenOf = L => (L.len ? clamp(L.len, 1, MOT_STEPS) : 16);
-  const motSpeedName = r => MOT_SPEEDS[clamp(r, 0, 6)];
-  const motLaneEmpty = L => !L.val.some(v => v !== MOT_NONE);
   // stepEditActive(): MONO arms 1..4, POLY arms 3,4 plus 5 FX / 6 TYPE / 7 EMB,
   // DRUM arms 3,4 plus 8 RATCHET.  The panel has four F keys, so the row is
   // relabelled per type: on POLY F1 is FX (a second tap walks on to EMB) and F2
@@ -828,78 +800,6 @@ if ('IntersectionObserver' in window) {
   };
   const followOn = t => feederIdxOf(TRACKS.indexOf(t)) >= 0;
   const followFrozen = t => followOn(t) && t.row.follow === 2;
-
-  // ---- CC MOTION: the lane page, the arm and the take (Mot.cpp) ------------
-  // ENC 3 is the lane page: its eight knobs never touch the CC bank.  SMOOTH and
-  // OVDUB are two-state with no wrap (the sign is the state), ERASE is a
-  // gesture rather than a value, one undo per lane.
-  function motPageTurn(i, steps) {
-    const ci = current;
-    const t = TRACKS[ci];
-    const L = motLane(t);
-    const d = Math.sign(steps);
-    if (!d) return;
-    if (i === 0) {                                   // LANE, clamped
-      motSelLane = clamp(motSelLane + d, 0, MOT_LANES - 1);
-      announce('Lane ' + 'ABCD'[motSelLane]);
-    } else if (i === 1) {                            // LEN 1..64 on any pattern
-      L.len = clamp(motLenOf(L) + d, 1, MOT_STEPS);
-      motPos[ci][motSelLane] = posOf[ci] % motLenOf(L);   // realign on the head
-      announce('Lane Len ' + L.len);
-    } else if (i === 2) {                            // SMOOTH
-      motSmooth[ci] = d > 0 ? 1 : 0;
-      announce('Smooth ' + (motSmooth[ci] ? 'on' : 'off'));
-    } else if (i === 3) {                            // SPEED 1/64 .. 1
-      L.speed = clamp(L.speed + d, 0, 6);
-      announce('Speed ' + motSpeedName(L.speed));
-    } else if (i === 4) {                            // DEST steals the knob
-      L.dest = clamp(L.dest + d, 0, 8);
-      if (L.dest) mot[ci].forEach((o, k) => {
-        if (k !== motSelLane && o.dest === L.dest) o.dest = 0;
-      });
-      announce(L.dest ? 'Dest ENC' + L.dest : 'Dest off');
-    } else if (i === 5) {                            // OVDUB
-      motOvdub[ci] = d > 0 ? 1 : 0;
-      announce('Overdub ' + (motOvdub[ci] ? 'on' : 'off'));
-    } else if (i === 6) {                            // ERASE and its undo
-      if (d > 0) {
-        if (motLaneEmpty(L)) announce('Lane Empty');
-        else {
-          motUndo[ci][motSelLane] = L.val.slice();
-          L.val.fill(MOT_NONE);                      // DEST / LEN / SPEED stay set
-          motSent[ci][motSelLane] = -1;
-          announce('Lane Erased');
-        }
-      } else if (!motUndo[ci][motSelLane]) announce('Nothing To Undo');
-      else {
-        L.val.set(motUndo[ci][motSelLane]);
-        motUndo[ci][motSelLane] = null;               // one undo per erase
-        motSent[ci][motSelLane] = -1;
-        announce('Lane Undone');
-      }
-    } else return;
-    paint();
-  }
-
-  // While the arm is on, the eight knobs send their CC instead of running
-  // OCT / LEN / SPEED / GATE / PROB — those wait and keep their values.
-  function motRecord(i, steps) {
-    const ci = current;
-    const v = clamp(motCc[ci][i] + steps * 4, 0, 127);
-    motCc[ci][i] = v;
-    if (!timer) { announce('Mot: Play to rec'); refreshKnobs(); return; }
-    for (let l = 0; l < MOT_LANES; l++) {
-      const L = mot[ci][l];
-      if (L.dest !== i + 1) continue;
-      if (!motOvdub[ci] && motPass[ci][l] !== motGen[ci]) {
-        L.val.fill(MOT_NONE);                        // punch-in: a fresh take
-        motPass[ci][l] = motGen[ci];
-      }
-      motPass[ci][l] = motGen[ci];
-      L.val[motPos[ci][l]] = v;
-    }
-    paint();
-  }
 
   // What the transport does with a step is what the M1 flags are for: TIE holds
   // the previous note instead of re-striking, ACCENT takes the track's accent
@@ -1458,17 +1358,16 @@ if ('IntersectionObserver' in window) {
       { label: 'PHRASE', min: 0, max: 4, get: t => t.row.phrase, set: (t, v) => { t.row.phrase = v; }, fmt: v => PHRASE_NAMES[v] },
       pctRow('SURP', 'surp')
     ],
-    // ENC 3 (Bindings.cpp ENC_ENC3): the CC MOTION lane page — LANE / LEN /
-    // SMOOTH / SPEED / DEST / OVDUB / ERASE, with ENC8 idle.  The text is
-    // Mot.cpp motPageValue's own, A / 16 / off / 1 / ENC1 / off / EMPTY ..
+    // ENC 3 (Bindings.cpp ENC_ENC3): the CC MOTION lane page, shown as a
+    // readout only — the firmware's boot values, no arm / capture / playback.
     enc3: [
-      { label: 'LANE', get: () => 'ABCD'[motSelLane] },
-      { label: 'LEN', get: t => String(motLenOf(motLane(t))) },
-      { label: 'SMOOTH', get: t => (motSmooth[TRACKS.indexOf(t)] ? 'on' : 'off') },
-      { label: 'SPEED', get: t => motSpeedName(motLane(t).speed) },
-      { label: 'DEST', get: t => (motLane(t).dest ? 'ENC' + motLane(t).dest : 'off') },
-      { label: 'OVDUB', get: t => (motOvdub[TRACKS.indexOf(t)] ? 'on' : 'off') },
-      { label: 'ERASE', get: t => (motLaneEmpty(motLane(t)) ? 'EMPTY' : 'ERASE') },
+      { label: 'LANE', ro: true, get: () => 'A' },
+      { label: 'LEN', ro: true, get: () => '16' },
+      { label: 'SMOOTH', ro: true, get: () => 'off' },
+      { label: 'SPEED', ro: true, get: () => '1' },
+      { label: 'DEST', ro: true, get: () => 'ENC1' },
+      { label: 'OVDUB', ro: true, get: () => 'off' },
+      { label: 'ERASE', ro: true, get: () => 'EMPTY' },
       blank
     ]
   };
@@ -1673,46 +1572,15 @@ if ('IntersectionObserver' in window) {
     });
     if (rowHead) {
       rowHead.textContent = mode === 'enc'
-        ? 'MOTION Ch ' + t.ch + ' Lane ' + 'ABCD'[motSelLane]   // drawHeaderText
+        ? 'ENCODER ' + variant.enc
         : (mode === 'seq' ? 'SEQUENCER ' : 'KEYBOARD ') +
           (mode === 'seq' ? variant.seq : variant.key);
       setInfo(rowHead.textContent);
     }
-    // SEQMODE3 draws the lanes: the bar along a cell's bottom is the value the
-    // playhead last sent for the knob that cell owns (Mot.cpp motBarValue)
-    const ci = TRACKS.indexOf(t);
-    rowCells.forEach((cell, i) => {
-      const box = cell.b ? cell.b.parentElement : null;
-      if (!box) return;
-      let v = -1;
-      if (key === 'seq3') {
-        const l = mot[ci].findIndex(L => L.dest === i + 1);
-        if (l >= 0) {
-          v = motSent[ci][l];
-          if (v < 0) v = mot[ci][l].val[motPos[ci][l]];
-          if (v === MOT_NONE) v = -1;
-        }
-      }
-      box.classList.toggle('has-bar', v >= 0);
-      if (v >= 0) box.style.setProperty('--bar', (v / 127).toFixed(3));
-      else box.style.removeProperty('--bar');
-    });
     if (rowNote) rowNote.textContent = 'CH ' + t.ch + ' ' + t.type;
   }
 
   const paramPos = (v, min, max) => clamp(Math.round(((v - min) / (max - min)) * 127), 0, 127);
-  // the lane page's knobs read the lane they edit, not a parameter
-  const motKnobPos = i => {
-    const ci = current;
-    const L = motLane(TRACKS[ci]);
-    if (i === 0) return paramPos(motSelLane, 0, MOT_LANES - 1);
-    if (i === 1) return paramPos(motLenOf(L), 1, MOT_STEPS);
-    if (i === 2) return motSmooth[ci] ? 127 : 0;
-    if (i === 3) return paramPos(L.speed, 0, 6);
-    if (i === 4) return paramPos(L.dest, 0, 8);
-    if (i === 5) return motOvdub[ci] ? 127 : 0;
-    return 0;
-  };
   // a spec cell's bound can depend on the track (TYPE carries two lists)
   const specVal = (v, t) => (typeof v === 'function' ? v(t) : v);
   // a page cell can also go dead with the track's own state - F4's STAY is only
@@ -1721,10 +1589,7 @@ if ('IntersectionObserver' in window) {
 
   function knobPos(i) {
     const t = TRACKS[current];
-    // an armed motion take owns every page's knobs: they read back the CC they
-    // have been sending, and the lane page reads the lane it edits
-    if (mode === 'enc') return variant.enc === 3 ? motKnobPos(i) : encVals[i];
-    if (motArmed[current]) return motCc[current][i];
+    if (mode === 'enc') return encVals[i];
     const rk = rowKey();
     if (rk) {
       const sp = (ROW_SPECS[rk] || [])[i];
@@ -1809,40 +1674,6 @@ if ('IntersectionObserver' in window) {
     });
   }
 
-  // REC arms the motion record for the edit channel (Mot.cpp motArmToggle): the
-  // pad lights like a note pass, the header says so and the take plays on the
-  // page you are on.  On SEQMODE3 that pad is the erase-all on the device, which
-  // the card does not carry, so the tap is left alone there.
-  const recPad = document.getElementById('recPad');
-  function syncRecPad() {
-    if (!recPad) return;
-    const on = !!motArmed[current];
-    recPad.classList.toggle('is-on', on);
-    recPad.setAttribute('aria-pressed', String(on));
-    recPad.setAttribute('aria-label', on
-      ? 'REC, the motion record is armed on this channel'
-      : 'REC, arm the motion record on this channel');
-  }
-  if (recPad) {
-    recPad.addEventListener('click', () => {
-      if (mode === 'seq' && variant.seq === 3) return;   // that pad erases all
-      const ci = current;
-      const T = motTake[ci];
-      if (motArmed[ci]) {
-        motArmed[ci] = 0;                                // a running pass dies here
-        T.pass = 0; T.left = 0; T.lane.fill(0);
-        announce('Motion off');
-      } else {
-        motArmed[ci] = 1;
-        T.pass = 1;                                      // the take starts on the next step
-        T.left = 0; T.lane.fill(0);
-        motGen[ci]++;                                    // a fresh pass punches in fresh lanes
-        announce(stepEdit ? 'Rec+Mot Armed' : 'Mot Armed Knobs');
-      }
-      paint();
-    });
-  }
-
   targetButtons.forEach(b => {
     b.addEventListener('click', () => {
       const n = keyTargetOf(Number(b.dataset.key), TRACKS[current]);
@@ -1873,10 +1704,7 @@ if ('IntersectionObserver' in window) {
   // a root, a 5% gate step, one velocity.  So a click, a wheel notch, an arrow
   // key and 12px of drag all move exactly one meaningful step.
   function nudge(i, steps) {
-    // ENC 3 is the CC MOTION page: its eight knobs edit the lane, not the bank
-    if (mode === 'enc' && variant.enc === 3) { motPageTurn(i, steps); return; }
-    // the arm owns the knobs: a turn sends that knob's CC and records it
-    if (motArmed[current]) { motRecord(i, steps); return; }
+    if (mode === 'enc' && variant.enc === 3) return;   // readout only, no edits
     if (mode === 'enc') {
       setCc(i, encVals[i] + steps * 4);
       refreshKnobs();
@@ -2208,7 +2036,6 @@ if ('IntersectionObserver' in window) {
         (held && held.notes.length ? ' ' + held.notes.join(' ') : '');
     }
     trackLabel.textContent = label + extra;
-    syncRecPad();
     paintAnnounce();
     updateScreen();
     refreshKnobs();
@@ -2331,45 +2158,6 @@ if ('IntersectionObserver' in window) {
         resolve(j, durOf(j, posOf[j]));
         moved[j] = true;
       });
-    });
-    // the motion lanes: one entry per step of the channel, wrapped at the
-    // lane's own LEN, and the playhead sends the entry it lands on.  Once the
-    // arm is on, every step of the take writes the knob's value into each lane
-    // bound to it, so a lane reads back as a per-step line (Mot.cpp)
-    TRACKS.forEach((t, i) => {
-      if (!moved[i]) return;
-      for (let l = 0; l < MOT_LANES; l++) {
-        const L = mot[i][l];
-        const n = motLenOf(L);
-        const p = motPos[i][l] + 1;
-        motPos[i][l] = p >= n ? 0 : p;
-        const v = L.val[motPos[i][l]];
-        if (v !== MOT_NONE) {
-          motSent[i][l] = v;
-          if (L.dest) motCc[i][L.dest - 1] = v;      // the CC the knob sends
-        }
-      }
-      const T = motTake[i];
-      if (!motArmed[i]) return;
-      if (T.pass !== 2) {                            // armed: the take starts here
-        T.pass = 2;
-        let longest = 1;
-        for (let l = 0; l < MOT_LANES; l++) {
-          const n = mot[i][l].dest ? motLenOf(mot[i][l]) : 0;
-          T.lane[l] = n;
-          if (n > longest) longest = n;
-        }
-        T.left = longest;                            // the LONGEST lane ends the take
-        return;
-      }
-      for (let l = 0; l < MOT_LANES; l++) {
-        if (!T.lane[l]) continue;                    // this lane's pass is full
-        const L = mot[i][l];
-        if (motPass[i][l] === motGen[i] && L.dest)
-          L.val[motPos[i][l]] = motCc[i][L.dest - 1];
-        T.lane[l]--;
-      }
-      if (--T.left === 0) { motArmed[i] = 0; T.pass = 0; }   // the REC pad goes dark
     });
     // a bend that has walked itself home clears, so the cell reads "<>" again
     if (bend.bpm && !bendNow()) { bend.bpm = 0; }

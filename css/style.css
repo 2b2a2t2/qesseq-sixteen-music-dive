@@ -599,17 +599,6 @@ ol,ul{margin:0;padding:0;list-style:none}
 .scr-legend__key.is-off{opacity:.4;cursor:default}
 .scr-legend__key:focus-visible{outline:1px solid #00fcfc;outline-offset:1px}
 .scr-legend .is-on{background:#00fcfc;color:#000}
-/* SEQMODE3 draws each knob's lane as a bar along its cell's bottom (Mot.cpp
-   motBarValue): the value the playhead last sent for that knob */
-.scr-cell.has-bar::after{
-  content:"";position:absolute;left:0;bottom:0;height:0.63cqw;
-  width:calc(var(--bar,0) * 100%);background:#00fcfc;opacity:.85;
-}
-/* an armed pad lights, the way the REC pad does on the device */
-.panel__pad--arm.is-on,.panel__pad--arm[aria-pressed="true"]{
-  color:#000;border-color:#00fcfc;background:#00fcfc;
-  box-shadow:0 0 16px color-mix(in oklab,#00fcfc 55%,transparent);
-}
 .panel__encs{
   grid-column:10 / span 7;
   display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(2,1fr);
