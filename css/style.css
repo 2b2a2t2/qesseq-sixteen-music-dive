@@ -484,7 +484,9 @@ ol,ul{margin:0;padding:0;list-style:none}
   align-items:stretch;margin-bottom:6px;
 }
 /* The display: a 480x320 panel drawn to ScreenPanel.cpp's own layout —
-   34 px header, 34 px mode row, 2 x 75 px cell rows, 3 x 34 px legend rows.
+   the header, the knob card, the info stripe and the legend.  The mode row is
+   gone from the firmwware (the header names the family), so the bands are the
+   header, the 2 x 75 px cell rows, an info stripe and the legend rows.
    Everything is sized in cqw so the whole screen scales with the card. */
 .panel__screen{
   grid-column:1 / span 7;aspect-ratio:480 / 320;
@@ -495,10 +497,11 @@ ol,ul{margin:0;padding:0;list-style:none}
 }
 .scr{
   position:absolute;inset:0;display:grid;
-  grid-template-rows:7.083cqw 7.083cqw 31.25cqw 21.25cqw;
+  grid-template-rows:7.083cqw 31.25cqw 7.92cqw 20.4cqw;
   font-family:var(--font-mono);text-transform:uppercase;
   color:#fff;letter-spacing:.04em;
 }
+.scr-head{grid-row:1}
 .scr[hidden]{display:none}
 /* ENC page: one CC dial per cell — 270° ring, pointer across the rim,
    value inside and the CC number in the ring's bottom notch */
@@ -537,17 +540,32 @@ ol,ul{margin:0;padding:0;list-style:none}
   font-style:normal;font-weight:400;font-size:2.9cqw;letter-spacing:.02em;
   color:#888c88;
 }
-.scr-modes{
-  display:grid;grid-template-columns:repeat(4,21.67cqw);
-  gap:3.33cqw;padding-left:1.25cqw;align-items:center;
+/* the info stripe (ScreenPanel.cpp drawHelp): under the knob card, the page's
+   name with one line saying what it is for, and the temporary message on its
+   right side, on the name's own line */
+.scr-info{
+  grid-row:3;display:grid;grid-template-columns:11.25cqw 1fr;
+  align-items:center;column-gap:2.1cqw;padding:0 2.1cqw 0 3.3cqw;
+  border-top:0.21cqw solid #282828;position:relative;overflow:hidden;
 }
-.scr-modes span{
-  height:5.42cqw;display:flex;align-items:center;justify-content:center;
-  border-radius:1.25cqw;background:#181818;color:#888c88;
-  font-size:3cqw;font-weight:600;letter-spacing:0;line-height:1;
+.scr-info__icon{display:block;width:8cqw;height:4.4cqw}
+.scr-info__icon svg{display:block;width:100%;height:100%;overflow:visible}
+.scr-info__text{min-width:0}
+.scr-info__text b{
+  display:block;font-weight:400;font-size:2.9cqw;line-height:1.15;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:none;
 }
-.scr-modes .is-on{background:#00fcfc;color:#000}
-.scr-grid{display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr}
+.scr-info__text span{
+  display:block;font-size:2.5cqw;line-height:1.2;color:#888c88;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:none;
+}
+.scr-info__msg{
+  position:absolute;left:62.5%;right:3.75%;top:1.05cqw;
+  font-style:normal;font-size:2.9cqw;line-height:1;color:#00fcfc;
+  text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  text-transform:none;
+}
+.scr-grid{grid-row:2;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr}
 .scr-cell{
   position:relative;
   display:flex;flex-direction:column;gap:1.25cqw;padding:2.08cqw 1.25cqw 0;
@@ -567,7 +585,7 @@ ol,ul{margin:0;padding:0;list-style:none}
 .scr-cell span[role="button"]:hover{color:#00fcfc}
 .scr-cell span[role="button"]:focus-visible{outline:1px solid #00fcfc;outline-offset:1px}
 .scr-legend{
-  display:grid;grid-template-columns:repeat(4,21.67cqw);
+  grid-row:4;display:grid;grid-template-columns:repeat(4,21.67cqw);
   grid-template-rows:repeat(3,1fr);gap:0 3.33cqw;padding-left:1.25cqw;
   align-items:center;
 }
@@ -581,6 +599,17 @@ ol,ul{margin:0;padding:0;list-style:none}
 .scr-legend__key.is-off{opacity:.4;cursor:default}
 .scr-legend__key:focus-visible{outline:1px solid #00fcfc;outline-offset:1px}
 .scr-legend .is-on{background:#00fcfc;color:#000}
+/* SEQMODE3 draws each knob's lane as a bar along its cell's bottom (Mot.cpp
+   motBarValue): the value the playhead last sent for that knob */
+.scr-cell.has-bar::after{
+  content:"";position:absolute;left:0;bottom:0;height:0.63cqw;
+  width:calc(var(--bar,0) * 100%);background:#00fcfc;opacity:.85;
+}
+/* an armed pad lights, the way the REC pad does on the device */
+.panel__pad--arm.is-on,.panel__pad--arm[aria-pressed="true"]{
+  color:#000;border-color:#00fcfc;background:#00fcfc;
+  box-shadow:0 0 16px color-mix(in oklab,#00fcfc 55%,transparent);
+}
 .panel__encs{
   grid-column:10 / span 7;
   display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(2,1fr);

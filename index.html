@@ -141,6 +141,7 @@
             <li>Copy, paste, halve or double the length, bar loop</li>
             <li>Pattern edit lock — hold SEQ while you turn a parameter and the pattern-edit overlay locks</li>
             <li>Gate, velocity, accent, glide, tie and probability per step</li>
+            <li>Four CC motion lanes per track — record a knob, it replays with the pattern</li>
             <li>Every generated sequence stays editable — tweak, nudge or rewrite it step by step</li>
             <li>Internal clock or external MIDI sync</li>
           </ul>
@@ -161,10 +162,10 @@
                   <div class="panel__screen" role="group" aria-label="The 480 by 320 display, showing the page of the selected mode">
                     <div class="scr scr--seq">
                       <div class="scr-head"><span data-scr="head-left">SEQUENCER</span><em class="scr-note" data-scr="head">CH 1 DRUM</em></div>
-                      <div class="scr-modes">
-                        <span>ENCODER</span>
-                        <span class="is-on">SEQUENCER</span>
-                        <span>KEYBOARD</span>
+                      <div class="scr-info">
+                        <i class="scr-info__icon" aria-hidden="true"></i>
+                        <div class="scr-info__text"><b>SEQUENCER</b><span>Steps, page and track config</span></div>
+                        <em class="scr-info__msg"></em>
                       </div>
                       <div class="scr-grid">
                         <div class="scr-cell"><b>OCTAVE</b><span data-scr="octave">1</span></div>
@@ -190,10 +191,10 @@
                     </div>
                     <div class="scr scr--seq scr--row" hidden>
                       <div class="scr-head"><span data-scr="row-head">SEQUENCER 3</span><em class="scr-note" data-scr="row-note">CH 1 DRUM</em></div>
-                      <div class="scr-modes">
-                        <span>ENCODER</span>
-                        <span class="is-on">SEQUENCER</span>
-                        <span>KEYBOARD</span>
+                      <div class="scr-info">
+                        <i class="scr-info__icon" aria-hidden="true"></i>
+                        <div class="scr-info__text"><b>SEQUENCER</b><span>Steps, page and track config</span></div>
+                        <em class="scr-info__msg"></em>
                       </div>
                       <div class="scr-grid">
                         <div class="scr-cell"><b>OCT</b><span>1</span></div>
@@ -219,10 +220,10 @@
                     </div>
                     <div class="scr scr--enc" hidden>
                       <div class="scr-head"><span data-scr="enc-head">ENCODER</span></div>
-                      <div class="scr-modes">
-                        <span class="is-on">ENCODER</span>
-                        <span>SEQUENCER</span>
-                        <span>KEYBOARD</span>
+                      <div class="scr-info">
+                        <i class="scr-info__icon" aria-hidden="true"></i>
+                        <div class="scr-info__text"><b>ENCODER</b><span>Knobs send CCs, F picks the bank</span></div>
+                        <em class="scr-info__msg"></em>
                       </div>
                       <div class="scr-grid">
                         <div class="scr-cell scr-dial" style="--v:64"><i class="scr-needle"></i><em>64</em><b>CC17</b></div>
@@ -248,10 +249,10 @@
                     </div>
                     <div class="scr scr--key" hidden>
                       <div class="scr-head">KEYBOARD</div>
-                      <div class="scr-modes">
-                        <span>ENCODER</span>
-                        <span>SEQUENCER</span>
-                        <span class="is-on">KEYBOARD</span>
+                      <div class="scr-info">
+                        <i class="scr-info__icon" aria-hidden="true"></i>
+                        <div class="scr-info__text"><b>KEYBOARD</b><span>Play, chord or genre page</span></div>
+                        <em class="scr-info__msg"></em>
                       </div>
                       <div class="scr-grid">
                         <div class="scr-cell"><b>OCT</b><span data-scr="key-oct">3</span></div>
@@ -292,7 +293,7 @@
                   <button type="button" class="panel__mode is-on" data-mode="seq" style="--mode:var(--mode-seq);grid-column:5" aria-pressed="true">SEQ</button>
                   <button type="button" class="panel__mode" data-mode="key" style="--mode:var(--mode-key);grid-column:7" aria-pressed="false">KEY</button>
                   <span class="panel__pad" style="grid-column:8">PLAY</span>
-                  <span class="panel__pad" style="grid-column:9">REC</span>
+                  <button type="button" class="panel__pad panel__pad--arm" id="recPad" aria-pressed="false" style="grid-column:9" aria-label="REC, arm the motion record on this channel">REC</button>
                   <span class="panel__key panel__key--black" data-note="1" style="grid-column:11">C♯</span>
                   <span class="panel__key panel__key--black" data-note="3" style="grid-column:12">D♯</span>
                   <span class="panel__key panel__key--black" data-note="6" style="grid-column:14">F♯</span>
