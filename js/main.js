@@ -2418,6 +2418,7 @@ if ('IntersectionObserver' in window) {
     figure.classList.add('is-fading');
     const swap = () => {
       stage.src = btn.dataset.src;
+      if (btn.dataset.srcset) stage.srcset = btn.dataset.srcset;
       stage.alt = btn.dataset.alt;
       figure.classList.remove('is-fading');
     };
