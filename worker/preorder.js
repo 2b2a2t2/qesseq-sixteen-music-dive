@@ -170,27 +170,44 @@ async function sendSignupMails(env, { row, repeat, referer, at }) {
     'Reply to this mail to write to them directly.'
   ].join('\n');
 
-  const buyerBody = [
-    `Hi ${row.name},`,
-    '',
-    repeat
-      ? 'we have your updated QESSEQ 16 pre-order request — thank you.'
-      : 'your QESSEQ 16 pre-order request is on the list — thank you.',
-    '',
-    'What we have:',
-    `  Qty:      ${row.qty}`,
-    `  Country:  ${row.country || '—'}`,
-    `  Message:  ${row.message || '—'}`,
-    '',
-    'This is a request, not a paid order: nothing has been charged and no',
-    'payment details were taken. We will write to you at this address when',
-    'ordering opens, with the price and shipping for your country.',
-    '',
-    'If anything above is wrong, just reply to this mail.',
-    '',
-    '— WipidiM · High Music Dive',
-    owner
-  ].join('\n');
+  /* Greet people by the first word they typed only, so a stray test entry
+     ("Bat AVECUNBCOMMEBAT") is never echoed back in full. The signature is
+     the fixed first name below, not whatever is in the form. */
+  const firstName = (row.name.split(/\s+/)[0] || '').slice(0, 40) || 'there';
+
+  const buyerBody = `${repeat
+    ? `Hi ${firstName},\n\nYou’ve updated your QESSEQ 16 pre-order request — thanks for the update.`
+    : `Hi ${firstName},\n\nThanks for reaching out — really appreciated, and thanks for being early.`}
+
+I’m the one building QESSEQ16: a drummer with no real music-theory background,
+tired of fighting to make loops that actually hold together. It’s the tool I
+wanted for myself — four years of prototypes, failing buttons replaced by
+capacitive ones that don’t care how hard you hit them, jumping encoders
+replaced by magnetic ones, and the small screen replaced by a comfortable
+3.5" touch display.
+
+It’s still at prototype/demo stage, and the PCB is being finished. It will
+support both ESP32-S3 and Teensy, and it will be sold as DIY kits or fully
+assembled units. So what you’ve just done is register serious interest — not
+place an order. Nothing has been charged, and no payment details were taken.
+
+Two quick questions would really help me decide how many to build:
+
+  - If QESSEQ16 launched in the €400 range — with DIY kit and fully assembled
+    options priced separately — how likely would you be to buy one?
+  - What’s the one feature you’d need most?
+
+Here’s what we have from you${repeat ? ' (updated)' : ''}:
+
+  Qty:      ${row.qty}
+  Country:  ${row.country || '—'}
+  Message:  ${row.message || '—'}
+
+I’ll write to you first when pre-orders open, with price, timeline and refund
+terms before you commit. If anything above is wrong, just reply to this email.
+
+Bat — WipidiM · High Music Dive
+${owner}`;
 
   /* Both go out together and each failure is logged on its own, so a
      rejected buyer receipt cannot hide the owner's notification. */
