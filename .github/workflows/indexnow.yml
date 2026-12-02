@@ -1,0 +1,21 @@
+name: IndexNow
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify IndexNow
+        run: |
+          curl -sS -X POST "https://api.indexnow.org/indexnow" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "host": "wipidim.com",
+              "key": "7bdae473-f1b4-4815-bbab-a6b70545875f",
+              "keyLocation": "https://wipidim.com/7bdae473-f1b4-4815-bbab-a6b70545875f.txt",
+              "urlList": ["https://wipidim.com/"]
+            }'
+          echo
