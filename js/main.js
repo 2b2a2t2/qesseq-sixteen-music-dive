@@ -7,6 +7,9 @@
    ---------------------------------------------------------- */
 const CONFIG = {
   orderEmail: 'contact@wipidim.com',
+  // Where the pre-order form posts (worker/preorder.js, on Freebuff Sites).
+  // Opened from localhost, ?api=http://127.0.0.1:8787/api/preorder tests it.
+  preorderApi: 'https://site-4eabf2e31b5741a488e7310730ddc61e.freebuff.page/api/preorder',
   productName: 'QESSEQ 16'
 };
 
@@ -2441,51 +2444,139 @@ if ('IntersectionObserver' in window) {
 })();
 
 /* ==========================================================
-   PRE-ORDER FORM  →  mailto
+   PRE-ORDER FORM  →  POST worker/preorder.js, stored in D1
    ========================================================== */
 (function orderForm() {
   const form = document.getElementById('orderForm');
   const errorBox = document.getElementById('formError');
+  const submit = document.getElementById('orderSubmit');
+  const done = document.getElementById('orderDone');
+  const doneEmail = document.getElementById('orderDoneEmail');
+  const again = document.getElementById('orderDoneAgain');
+  const honeypot = document.getElementById('fCompany');
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const ERROR_TEXT = 'Please fill in your name and a valid email address.';
+  let shownAt = Date.now();
 
-  form.addEventListener('submit', e => {
+  // Local development can point the form at a Worker on this machine; the
+  // override only counts on loopback, so a crafted link cannot redirect a
+  // visitor's details somewhere else.
+  const api = (() => {
+    const override = new URLSearchParams(location.search).get('api');
+    const loopback = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+    return loopback && override ? override : CONFIG.preorderApi;
+  })();
+
+  function setError(msg) {
+    errorBox.textContent = msg || ERROR_TEXT;
+    errorBox.hidden = !msg;
+  }
+
+  function markInvalid(inputs) {
+    [['name', 'fName'], ['email', 'fEmail']].forEach(([key, id]) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('is-invalid', Boolean(inputs && inputs[key]));
+    });
+  }
+
+  async function post(payload) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const res = await fetch(api, {
+        method: 'POST',
+        mode: 'cors',
+        credentials: 'omit',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: ctl.signal
+      });
+      let body = null;
+      try { body = await res.json(); } catch { /* a proxy error page is not our JSON */ }
+      return { res, body };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function showDone(email) {
+    if (doneEmail) doneEmail.textContent = email;
+    form.hidden = true;
+    done.hidden = false;
+    done.focus({ preventScroll: true });
+    done.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' });
+  }
+
+  const nameEl = document.getElementById('fName');
+  const emailEl = document.getElementById('fEmail');
+  nameEl.addEventListener('input', () => nameEl.classList.remove('is-invalid'));
+  emailEl.addEventListener('input', () => emailEl.classList.remove('is-invalid'));
+
+  form.addEventListener('submit', async e => {
     e.preventDefault();
+    if (submit.disabled) return;
 
-    const name = document.getElementById('fName');
-    const email = document.getElementById('fEmail');
-    const country = document.getElementById('fCountry').value.trim();
-    const qty = document.getElementById('fQty').value;
-    const message = document.getElementById('fMessage').value.trim();
+    const name = nameEl.value.trim();
+    const email = emailEl.value.trim();
+    const nameOk = name.length > 1;
+    const emailOk = EMAIL_RE.test(email);
 
-    const nameOk = name.value.trim().length > 1;
-    const emailOk = EMAIL_RE.test(email.value.trim());
-
-    name.classList.toggle('is-invalid', !nameOk);
-    email.classList.toggle('is-invalid', !emailOk);
-    errorBox.hidden = nameOk && emailOk;
-
+    nameEl.classList.toggle('is-invalid', !nameOk);
+    emailEl.classList.toggle('is-invalid', !emailOk);
     if (!nameOk || !emailOk) {
-      (nameOk ? email : name).focus();
+      setError(ERROR_TEXT);
+      (nameOk ? emailEl : nameEl).focus();
       return;
     }
+    setError('');
 
-    const subject = `${CONFIG.productName} pre-order — ${name.value.trim()}`;
-    const body = [
-      `Product:  ${CONFIG.productName}`,
-      `Name:     ${name.value.trim()}`,
-      `Email:    ${email.value.trim()}`,
-      `Country:  ${country || '—'}`,
-      `Quantity: ${qty}`,
-      '',
-      'Message:',
-      message || '—',
-      '',
-      '— Sent from the WipidiM website'
-    ].join('\n');
+    const payload = {
+      name,
+      email,
+      country: document.getElementById('fCountry').value.trim(),
+      qty: document.getElementById('fQty').value,
+      message: document.getElementById('fMessage').value.trim(),
+      company: honeypot ? honeypot.value : '',
+      elapsed: Date.now() - shownAt
+    };
 
-    window.location.href =
-      `mailto:${CONFIG.orderEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    const label = submit.textContent;
+    submit.disabled = true;
+    submit.textContent = 'Sending…';
+
+    try {
+      const { res, body } = await post(payload);
+      if (res.ok) {
+        showDone(email);
+        return;
+      }
+      if (res.status === 429) {
+        setError('Too many sign-ups from this connection just now. Try again in a few minutes.');
+      } else if (res.status === 400 && body && body.errors) {
+        markInvalid(body.errors);
+        setError(body.errors.email || body.errors.name || ERROR_TEXT);
+      } else {
+        setError('We could not save that just now. Try again, or email ' + CONFIG.orderEmail + '.');
+      }
+    } catch {
+      setError('We could not reach the server. Try again, or email ' + CONFIG.orderEmail + '.');
+    } finally {
+      submit.disabled = false;
+      submit.textContent = label;
+    }
   });
+
+  if (again) {
+    again.addEventListener('click', () => {
+      done.hidden = true;
+      form.hidden = false;
+      form.reset();
+      markInvalid(null);
+      setError('');
+      shownAt = Date.now();
+      nameEl.focus();
+    });
+  }
 })();
 
 /* ---------- footer year ---------- */
