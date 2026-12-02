@@ -9,9 +9,10 @@
    The table is created on first use, so a fresh environment needs
    no separate migration step.
 
-   Each accepted sign-up also mails the owner through Resend (see the
-   notifyOwner comment for the three optional variables). With no
-   RESEND_API_KEY set, sign-ups are stored exactly as before.
+   Each accepted sign-up also sends two mails through Resend, one to the
+   owner and one to the buyer (see the notifyOwner comment for the three
+   optional variables). With no RESEND_API_KEY set, sign-ups are stored
+   exactly as before.
 
    Deploy: `dist/deploy.json` (see README) with this module as the
    entrypoint and `dist/public` as the assets directory.
@@ -115,25 +116,46 @@ function readFields(data) {
   return { errors, row: { name, email, country, qty, message } };
 }
 
-/* ---- owner notification -------------------------------------------
-   One plain-text mail per accepted sign-up, through Resend's HTTP API
-   (plain fetch — no SDK, no Node built-ins). Deployment variables:
+/* ---- sign-up mail ------------------------------------------------
+   Two plain-text mails per accepted sign-up — the owner's notification
+   and the buyer's receipt — through Resend's HTTP API (plain fetch, no
+   SDK, no Node built-ins). Deployment variables:
 
-     RESEND_API_KEY   required; without it notifications are skipped and
-                      sign-ups are still stored.
-     NOTIFY_EMAIL     where the mails go (contact@wipidim.com default).
+     RESEND_API_KEY   required; without it no mail is sent and sign-ups
+                      are still stored.
+     NOTIFY_EMAIL     the owner's address (contact@wipidim.com default);
+                      the buyer's receipt sends replies here.
      NOTIFY_FROM      sender. onboarding@resend.dev only delivers to the
                       address on the Resend account, so verify wipidim.com
-                      in Resend and set something@wipidim.com for real use.
+                      in Resend and set something@wipidim.com before the
+                      buyer receipt can reach anyone but you.
    ------------------------------------------------------------------ */
-async function notifyOwner(env, { row, repeat, referer, at }) {
-  const key = env.RESEND_API_KEY;
-  if (!key) return;
+async function sendMail(env, { label, from, to, subject, body, replyTo }) {
+  const response = await fetch(NOTIFY_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${env.RESEND_API_KEY}`,
+      'content-type': 'application/json',
+      // Resend answers 403 to requests with no User-Agent, and Workers
+      // does not add one for outbound fetches.
+      'user-agent': 'qesseq16-preorder/1.0'
+    },
+    body: JSON.stringify({ from, to: [to], subject, text: body, reply_to: replyTo })
+  });
 
-  const to = env.NOTIFY_EMAIL || DEFAULT_NOTIFY_TO;
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 300);
+    console.error(`preorder ${label} failed: ${response.status} ${detail}`);
+  }
+}
+
+async function sendSignupMails(env, { row, repeat, referer, at }) {
+  if (!env.RESEND_API_KEY) return;
+
+  const owner = env.NOTIFY_EMAIL || DEFAULT_NOTIFY_TO;
   const from = env.NOTIFY_FROM || DEFAULT_NOTIFY_FROM;
 
-  const body = [
+  const ownerBody = [
     `${row.name} <${row.email}> ${repeat
       ? 'updated their pre-order sign-up.'
       : 'joined the QESSEQ 16 pre-order list.'}`,
@@ -148,30 +170,52 @@ async function notifyOwner(env, { row, repeat, referer, at }) {
     'Reply to this mail to write to them directly.'
   ].join('\n');
 
-  const response = await fetch(NOTIFY_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${key}`,
-      'content-type': 'application/json',
-      // Resend answers 403 to requests with no User-Agent, and Workers
-      // does not add one for outbound fetches.
-      'user-agent': 'qesseq16-preorder/1.0'
-    },
-    body: JSON.stringify({
+  const buyerBody = [
+    `Hi ${row.name},`,
+    '',
+    repeat
+      ? 'we have your updated QESSEQ 16 pre-order request — thank you.'
+      : 'your QESSEQ 16 pre-order request is on the list — thank you.',
+    '',
+    'What we have:',
+    `  Qty:      ${row.qty}`,
+    `  Country:  ${row.country || '—'}`,
+    `  Message:  ${row.message || '—'}`,
+    '',
+    'This is a request, not a paid order: nothing has been charged and no',
+    'payment details were taken. We will write to you at this address when',
+    'ordering opens, with the price and shipping for your country.',
+    '',
+    'If anything above is wrong, just reply to this mail.',
+    '',
+    '— WipidiM · High Music Dive',
+    owner
+  ].join('\n');
+
+  /* Both go out together and each failure is logged on its own, so a
+     rejected buyer receipt cannot hide the owner's notification. */
+  await Promise.all([
+    sendMail(env, {
+      label: 'owner mail',
       from,
-      to: [to],
+      to: owner,
       subject: repeat
         ? `QESSEQ 16 — ${row.name} updated their pre-order`
         : `QESSEQ 16 — ${row.name} joined the pre-order list`,
-      text: body,
-      reply_to: row.email
+      body: ownerBody,
+      replyTo: row.email
+    }),
+    sendMail(env, {
+      label: 'buyer mail',
+      from,
+      to: row.email,
+      subject: repeat
+        ? 'QESSEQ 16 — your pre-order request was updated'
+        : 'QESSEQ 16 — you are on the pre-order list',
+      body: buyerBody,
+      replyTo: owner
     })
-  });
-
-  if (!response.ok) {
-    const detail = (await response.text()).slice(0, 300);
-    console.error(`preorder notify failed: ${response.status} ${detail}`);
-  }
+  ]);
 }
 
 async function handlePreorder(request, env, ctx) {
@@ -257,7 +301,7 @@ async function handlePreorder(request, env, ctx) {
   /* The row is the record of truth; the mail is a convenience on top,
      so it runs after the response and can never fail the sign-up. */
   ctx.waitUntil(
-    notifyOwner(env, { row, repeat: Boolean(existing), referer, at: now })
+    sendSignupMails(env, { row, repeat: Boolean(existing), referer, at: now })
       .catch(err => console.error('preorder notify threw:', err && err.message ? err.message : err))
   );
 
