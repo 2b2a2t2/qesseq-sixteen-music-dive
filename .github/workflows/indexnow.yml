@@ -16,6 +16,6 @@ jobs:
               "host": "wipidim.com",
               "key": "7bdae473-f1b4-4815-bbab-a6b70545875f",
               "keyLocation": "https://wipidim.com/7bdae473-f1b4-4815-bbab-a6b70545875f.txt",
-              "urlList": ["https://wipidim.com/"]
+              "urlList": ["https://wipidim.com/", "https://wipidim.com/faq.html", "https://wipidim.com/specs.html", "https://wipidim.com/build-log.html"]
             }'
           echo

@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QESSEQ 16 Build Log — development notes</title>
+<meta name="description" content="Build log and development notes for the QESSEQ 16: firmware, hardware and design milestones behind the open-source MIDI sequencer.">
+<meta name="author" content="WipidiM">
+<link rel="canonical" href="https://wipidim.com/build-log.html">
+<meta property="og:site_name" content="WipidiM">
+<meta property="og:url" content="https://wipidim.com/build-log.html">
+<meta property="og:title" content="QESSEQ 16 Build Log">
+<meta property="og:description" content="Development notes and milestones behind the QESSEQ 16.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://wipidim.com/assets/web/qesseq16-angle-cutout-lg.webp">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="assets/web/favicon.png">
+<meta name="theme-color" content="#0b0f1c">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Manrope:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="nav" style="position:static;background:var(--background);border-bottom:1px solid var(--border);">
+  <a href="index.html" class="nav__brand">
+    <img src="assets/web/logo-spin.gif" alt="" width="36" height="36" class="nav__mark">
+    <span>WipidiM</span>
+  </a>
+  <nav class="nav__links" aria-label="Primary">
+    <a href="index.html">Home</a>
+    <a href="faq.html">FAQ</a>
+    <a href="specs.html">Specs</a>
+    <a href="build-log.html">Build log</a>
+    <a href="index.html#preorder">Pre-order</a>
+  </nav>
+</header>
+
+<main id="top" style="padding-top:40px;">
+  <section class="section">
+    <div class="wrap wrap--narrow">
+      <p class="eyebrow">Open by design</p>
+      <h1 class="section__title">Build log</h1>
+      <p class="section__lead">Development notes and milestones behind the QESSEQ 16. The firmware and hardware are open, so this log doubles as a map of how the instrument came together.</p>
+
+      <div style="margin-top:48px;display:flex;flex-direction:column;gap:32px;">
+        <article>
+          <p class="eyebrow" style="margin-bottom:6px;">Firmware</p>
+          <h2 style="font-size:22px;margin-bottom:8px;">Sequencer engine</h2>
+          <p>The 16-track sequencer with per-track length and speed, 4-layer overdub and TR-REC step entry. Polymeters fall out of running tracks at different lengths.</p>
+        </article>
+        <article>
+          <p class="eyebrow" style="margin-bottom:6px;">Firmware</p>
+          <h2 style="font-size:22px;margin-bottom:8px;">Scale and chord display</h2>
+          <p>54 scales lit across the pads, with chords named by degree. The keyboard page renders the current scale and tension tones in real time.</p>
+        </article>
+        <article>
+          <p class="eyebrow" style="margin-bottom:6px;">Firmware</p>
+          <h2 style="font-size:22px;margin-bottom:8px;">Progression engine</h2>
+          <p>18 genre grammars decoded with Viterbi path scoring, 4 cadence bands and 5 phrase templates. Proposals follow the grammar of the style instead of hopping at random.</p>
+        </article>
+        <article>
+          <p class="eyebrow" style="margin-bottom:6px;">Firmware</p>
+          <h2 style="font-size:22px;margin-bottom:8px;">Generators</h2>
+          <p>Bass, Lead, Arp, Harmonizer, Comp and Skank engines, with classic random or Euclidean rhythms and 18 drum styles with live fill and motion.</p>
+        </article>
+        <article>
+          <p class="eyebrow" style="margin-bottom:6px;">Hardware</p>
+          <h2 style="font-size:22px;margin-bottom:8px;">Panel and lighting</h2>
+          <p>42 illuminated touch pads, 8 endless magnetic encoders with one LED each, addressable RGB LEDs and a built-in colour status screen.</p>
+        </article>
+        <article>
+          <p class="eyebrow" style="margin-bottom:6px;">Hardware</p>
+          <h2 style="font-size:22px;margin-bottom:8px;">Open interfaces</h2>
+          <p>CV/Gate, pedal button inputs and I2C exposed on the panel, plus USB-MIDI and 5-pin DIN MIDI I/O and Bluetooth 5 LE.</p>
+        </article>
+        <article>
+          <p class="eyebrow" style="margin-bottom:6px;">Open source</p>
+          <h2 style="font-size:22px;margin-bottom:8px;">Firmware and hardware</h2>
+          <p>Both the firmware and the hardware are open. Read the code, change how a mode behaves, add a generator of your own, or wire the panel into the rest of your rig. See the <a href="https://github.com/2b2a2t2/qesseq-sixteen-music-dive" style="color:var(--primary);" rel="noopener">repository</a>.</p>
+        </article>
+      </div>
+
+      <p style="margin-top:48px;"><a class="btn btn--steel" href="index.html">Back to home</a></p>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap footer__inner">
+    <div class="footer__brand">
+      <img src="assets/web/logo-white.png" alt="" width="44" height="45" loading="lazy">
+      <div>
+        <p class="footer__name">WipidiM</p>
+        <p class="footer__slogan">High Music Dive</p>
+      </div>
+    </div>
+    <nav class="footer__links" aria-label="Footer">
+      <a href="index.html">Home</a>
+      <a href="faq.html">FAQ</a>
+      <a href="specs.html">Specs</a>
+      <a href="build-log.html">Build log</a>
+      <a href="index.html#preorder">Pre-order</a>
+    </nav>
+    <p class="footer__copy">© 2026 WipidiM. All rights reserved.</p>
+  </div>
+</footer>
+</body>
+</html>
