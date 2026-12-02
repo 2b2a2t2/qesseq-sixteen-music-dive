@@ -9,6 +9,10 @@
    The table is created on first use, so a fresh environment needs
    no separate migration step.
 
+   Each accepted sign-up also mails the owner through Resend (see the
+   notifyOwner comment for the three optional variables). With no
+   RESEND_API_KEY set, sign-ups are stored exactly as before.
+
    Deploy: `dist/deploy.json` (see README) with this module as the
    entrypoint and `dist/public` as the assets directory.
    ========================================================== */
@@ -30,6 +34,10 @@ const MAX_PER_IP = 5;                 // sign-ups accepted per address…
 const WINDOW_MS = 10 * 60 * 1000;     // …in this many milliseconds
 const MIN_FILL_MS = 1500;             // faster than this is a bot
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+const NOTIFY_ENDPOINT = 'https://api.resend.com/emails';
+const DEFAULT_NOTIFY_TO = 'contact@wipidim.com';
+const DEFAULT_NOTIFY_FROM = 'QESSEQ 16 <onboarding@resend.dev>';
 
 const json = (body, status, extra = {}) =>
   new Response(JSON.stringify(body), {
@@ -107,7 +115,66 @@ function readFields(data) {
   return { errors, row: { name, email, country, qty, message } };
 }
 
-async function handlePreorder(request, env) {
+/* ---- owner notification -------------------------------------------
+   One plain-text mail per accepted sign-up, through Resend's HTTP API
+   (plain fetch — no SDK, no Node built-ins). Deployment variables:
+
+     RESEND_API_KEY   required; without it notifications are skipped and
+                      sign-ups are still stored.
+     NOTIFY_EMAIL     where the mails go (contact@wipidim.com default).
+     NOTIFY_FROM      sender. onboarding@resend.dev only delivers to the
+                      address on the Resend account, so verify wipidim.com
+                      in Resend and set something@wipidim.com for real use.
+   ------------------------------------------------------------------ */
+async function notifyOwner(env, { row, repeat, referer, at }) {
+  const key = env.RESEND_API_KEY;
+  if (!key) return;
+
+  const to = env.NOTIFY_EMAIL || DEFAULT_NOTIFY_TO;
+  const from = env.NOTIFY_FROM || DEFAULT_NOTIFY_FROM;
+
+  const body = [
+    `${row.name} <${row.email}> ${repeat
+      ? 'updated their pre-order sign-up.'
+      : 'joined the QESSEQ 16 pre-order list.'}`,
+    '',
+    `Qty:      ${row.qty}`,
+    `Country:  ${row.country || '—'}`,
+    `Message:  ${row.message || '—'}`,
+    `When:     ${at}`,
+    `Source:   ${referer || '—'}`,
+    `Type:     ${repeat ? 'repeat sign-up (existing entry updated)' : 'new sign-up'}`,
+    '',
+    'Reply to this mail to write to them directly.'
+  ].join('\n');
+
+  const response = await fetch(NOTIFY_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${key}`,
+      'content-type': 'application/json',
+      // Resend answers 403 to requests with no User-Agent, and Workers
+      // does not add one for outbound fetches.
+      'user-agent': 'qesseq16-preorder/1.0'
+    },
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject: repeat
+        ? `QESSEQ 16 — ${row.name} updated their pre-order`
+        : `QESSEQ 16 — ${row.name} joined the pre-order list`,
+      text: body,
+      reply_to: row.email
+    })
+  });
+
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 300);
+    console.error(`preorder notify failed: ${response.status} ${detail}`);
+  }
+}
+
+async function handlePreorder(request, env, ctx) {
   const origin = request.headers.get('Origin');
   if (origin && !ALLOWED_ORIGINS.has(origin)) {
     return json({ ok: false, error: 'Origin not allowed.' }, 403, corsHeaders(request));
@@ -162,6 +229,11 @@ async function handlePreorder(request, env) {
     }
   }
 
+  const existing = await env.DB
+    .prepare('SELECT 1 AS seen FROM preorders WHERE email = ?1')
+    .bind(row.email)
+    .first();
+
   const now = new Date().toISOString();
   const referer = text(request.headers.get('Referer') || '', 200);
   const result = await env.DB
@@ -181,11 +253,19 @@ async function handlePreorder(request, env) {
   if (!result.success) {
     return json({ ok: false, error: 'Could not save that just now.' }, 500, corsHeaders(request));
   }
+
+  /* The row is the record of truth; the mail is a convenience on top,
+     so it runs after the response and can never fail the sign-up. */
+  ctx.waitUntil(
+    notifyOwner(env, { row, repeat: Boolean(existing), referer, at: now })
+      .catch(err => console.error('preorder notify threw:', err && err.message ? err.message : err))
+  );
+
   return json({ ok: true }, 201, corsHeaders(request));
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (url.pathname === '/api/preorder') {
@@ -193,7 +273,7 @@ export default {
         return new Response(null, { status: 204, headers: corsHeaders(request) });
       }
       if (request.method === 'POST') {
-        return handlePreorder(request, env);
+        return handlePreorder(request, env, ctx);
       }
       return json({ ok: false, error: 'Use POST.' }, 405, {
         ...corsHeaders(request),
@@ -204,7 +284,7 @@ export default {
     if (url.pathname === '/api/health') {
       try {
         await env.DB.prepare('SELECT 1').first();
-        return json({ ok: true, db: true }, 200);
+        return json({ ok: true, db: true, notify: Boolean(env.RESEND_API_KEY) }, 200);
       } catch {
         return json({ ok: false, db: false }, 503);
       }
