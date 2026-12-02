@@ -328,7 +328,15 @@ export default {
     if (url.pathname === '/api/health') {
       try {
         await env.DB.prepare('SELECT 1').first();
-        return json({ ok: true, db: true, notify: Boolean(env.RESEND_API_KEY) }, 200);
+        return json({
+          ok: true,
+          db: true,
+          notify: Boolean(env.RESEND_API_KEY),
+          // The sender both mails use and where the owner's copy goes, so an
+          // unverified sender domain is visible without reading Worker logs.
+          notifyFrom: env.NOTIFY_FROM || DEFAULT_NOTIFY_FROM,
+          notifyTo: env.NOTIFY_EMAIL || DEFAULT_NOTIFY_TO
+        }, 200);
       } catch {
         return json({ ok: false, db: false }, 503);
       }
