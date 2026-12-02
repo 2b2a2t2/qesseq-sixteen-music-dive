@@ -179,32 +179,23 @@ async function sendSignupMails(env, { row, repeat, referer, at }) {
     ? `Hi ${firstName},\n\nYou’ve updated your QESSEQ 16 pre-order request — thanks for the update.`
     : `Hi ${firstName},\n\nThanks for reaching out — really appreciated, and thanks for being early.`}
 
-I’m the one building QESSEQ16: a drummer with no real music-theory background,
-tired of fighting to make loops that actually hold together. It’s the tool I
-wanted for myself — four years of prototypes, failing buttons replaced by
-capacitive ones that don’t care how hard you hit them, jumping encoders
-replaced by magnetic ones, and the small screen replaced by a comfortable
-3.5" touch display.
+I’m the one building QESSEQ16: a drummer with no real music-theory background, tired of fighting to make loops that actually hold together. It’s the tool I wanted for myself — four years of prototypes, failing buttons replaced by capacitive ones that don’t care how hard you hit them, jumping encoders replaced by magnetic ones, and the small screen replaced by a comfortable 3.5" touch display.
 
-It’s still at prototype/demo stage, and the PCB is being finished. It will
-support both ESP32-S3 and Teensy, and it will be sold as DIY kits or fully
-assembled units. So what you’ve just done is register serious interest — not
-place an order. Nothing has been charged, and no payment details were taken.
+It’s still at prototype/demo stage, and the PCB is being finished. It will support both ESP32-S3 and Teensy, and it will be sold as DIY kits or fully assembled units. So what you’ve just done is register serious interest — not place an order. Nothing has been charged, and no payment details were taken.
 
 Two quick questions would really help me decide how many to build:
 
-  - If QESSEQ16 launched in the €400 range — with DIY kit and fully assembled
-    options priced separately — how likely would you be to buy one?
-  - What’s the one feature you’d need most?
+If QESSEQ16 launched in the €400 range — with DIY kit and fully assembled options priced separately — how likely would you be to buy one?
+
+What’s the one feature you’d need most?
 
 Here’s what we have from you${repeat ? ' (updated)' : ''}:
 
-  Qty:      ${row.qty}
-  Country:  ${row.country || '—'}
-  Message:  ${row.message || '—'}
+Qty: ${row.qty}
+Country: ${row.country || '—'}
+Message: ${row.message || '—'}
 
-I’ll write to you first when pre-orders open, with price, timeline and refund
-terms before you commit. If anything above is wrong, just reply to this email.
+I’ll write to you first when pre-orders open, with price, timeline and refund terms before you commit. If anything above is wrong, just reply to this email.
 
 Bat — WipidiM · High Music Dive
 ${owner}`;
